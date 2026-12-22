@@ -1,0 +1,8 @@
+<resources>
+    <color name="ground">#F4F5F4</color>
+    <color name="leaf">#1F5C4D</color>
+    <style name="Strata" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:windowSplashScreenBackground">@color/ground</item>
+    </style>
+</resources>

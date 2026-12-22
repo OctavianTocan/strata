@@ -1,0 +1,49 @@
+# Strata
+
+Strata keeps a private timeline of what you do on your computer and shows it on your phone.
+
+On a Mac it looks at the screen while you work. On a Mac or Linux it can also read your conversations with coding agents (Codex, Claude Code and T3 Code). It turns both into short entries and sends them to a small Android app.
+
+On a Mac, an icon in the menu bar has a red dot while the screen is being recorded. Click it to pause or resume.
+
+## What leaves your computer
+
+- Screenshots and conversation text go to ChatGPT, with your own subscription, to be summarized. Passwords and keys that Strata recognizes are taken out of text first.
+- Finished entries go to the phones you pair, encrypted from end to end. When a direct connection is not possible they pass through your own relay, which cannot read them.
+
+There are no accounts and no cloud storage. Screenshots are never written to disk and are gone within 10 minutes. The timeline is one file on your computer: `~/.strata/strata.db`. Strata also writes what it learned as Markdown in `~/.strata/memories`, for your coding agents to read.
+
+## Install
+
+You need a ChatGPT subscription, a server of your own (see below) and [Rust](https://rustup.rs).
+
+```sh
+cargo build --release
+./target/release/strata setup
+```
+
+Setup signs you in, asks what to read, starts Strata at login and shows a code for your phone. On a Mac it also opens the page in System Settings where you allow screen recording.
+
+`strata status` shows how it is doing. `strata help` lists the other commands.
+
+## Phone
+
+Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. The app finds its own updates after that.
+
+## Server
+
+The server runs the relay and builds the phone app. Any Debian or Ubuntu machine with a public web address works, such as `strata.example.com`.
+
+```sh
+server/setup <your server>
+```
+
+It needs a Java 21 development kit, git and an Android SDK in `~/Android/Sdk`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version.
+
+The word that computers use to reach the relay is in `~/strata/token`. Keep a copy of `~/strata/signing`: phones only accept updates signed with that key.
+
+## Folders
+
+- `src`: the program for Mac and Linux
+- `phone`: the Android app
+- `server`: the relay and the phone app's updates
