@@ -1,9 +1,10 @@
 package strata
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,12 +22,21 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -38,9 +48,13 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,6 +63,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlin.math.abs
 
 private enum class Screen { Empty, Invite, Home, Timeline }
 
@@ -72,7 +87,8 @@ fun Strata(app: App, offered: Code?, answered: () -> Unit) = Look {
         timeline -> Screen.Timeline
         else -> Screen.Home
     }
-    BackHandler(screen == Screen.Timeline) { timeline = false }
+    val reading = with(LocalDensity.current) { 8.dp.toPx() }.let { remember { Reading(it) } }
+    BackHandler(screen == Screen.Timeline) { timeline = false; reading.on = false }
 
     val home = rememberLazyListState()
     val schedule = rememberLazyListState()
@@ -83,18 +99,27 @@ fun Strata(app: App, offered: Code?, answered: () -> Unit) = Look {
     val under = remember { Under(layer) { listOf(home, schedule).sumOf { it.firstVisibleItemIndex + it.firstVisibleItemScrollOffset } } }
     CompositionLocalProvider(LocalUnder provides under) {
         val covered = computers || days || scan || scanned != null || offered != null
-        Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+        val scrim = MaterialTheme.extra.scrim
+        val back = MaterialTheme.colorScheme.background
+        // The whole page steps back a little while a drawer comes up, as far as the drawer is up.
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(back); drawRect(scrim.copy(alpha = scrim.alpha * under.up)) }.graphicsLayer {
+            val up = under.up
+            scaleX = 1f - 0.06f * up
+            scaleY = scaleX
+            clip = up > 0f
+            shape = RoundedCornerShape(31.dp * up)
+        }.nestedScroll(reading).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             // Keeps the place in each screen while the other one is open.
             val places = rememberSaveableStateHolder()
-            Box(Modifier.fillMaxSize().recorded(under.layer).background(MaterialTheme.colorScheme.background)) {
+            Box(Modifier.fillMaxSize().recorded(under).background(back)) {
                 Crossfade(screen, Modifier.fillMaxSize(), swift(), "screen") {
                     if (known != null && lines != null) places.SaveableStateProvider(it) {
                         val bottom = below + 60.dp + 28.dp
                         when (it) {
                             Screen.Empty -> Unit
                             Screen.Invite -> Invite { scan = true }
-                            Screen.Home -> Home(app, known, today, home, side, bottom, { computers = true }) { entry -> aim = entry; timeline = true }
-                            Screen.Timeline -> Timeline(lines, schedule, side, bottom, aim, { aim = null }, { days = true }) { computers = true }
+                            Screen.Home -> Home(app, known, today, home, side, bottom, { computers = true }) { entry -> aim = entry; timeline = true; reading.on = false }
+                            Screen.Timeline -> Timeline(lines, schedule, side, bottom, aim, { aim = null }, days, { days = true }) { computers = true }
                         }
                     }
                 }
@@ -103,14 +128,22 @@ fun Strata(app: App, offered: Code?, answered: () -> Unit) = Look {
             val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
             val panel = MaterialTheme.extra.panel
             if (known != null && screen != Screen.Invite) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(buttons * 1.5f).background(Brush.verticalGradient(0f to panel.copy(alpha = 0f), 0.4f to panel.copy(alpha = 0.9f), 1f to panel)))
-            if (screen == Screen.Home || screen == Screen.Timeline) Dock(Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) {
+            if (screen == Screen.Home || screen == Screen.Timeline) {
                 val work = rememberCoroutineScope()
-                Tab(!timeline, home, "Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled) { if (timeline) timeline = false else work.launch { home.animateScrollToItem(0) } }
-                Tab(timeline, schedule, "Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled) { if (!timeline) timeline = true else work.launch { schedule.animateScrollToItem(0) } }
+                val list = if (timeline) schedule else home
+                val small by remember(list) { derivedStateOf { reading.on && list.firstVisibleItemIndex > 0 } }
+                fun go(there: Boolean) {
+                    reading.on = false
+                    if (timeline == there) work.launch { list.animateScrollToItem(0) } else timeline = there
+                }
+                Dock(small, Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) { size ->
+                    Tab(!timeline, small, size, home, "Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled) { go(false) }
+                    Tab(timeline, small, size, schedule, "Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled) { go(true) }
+                }
             }
         }
         if (computers) Computers(app, known?.hosts.orEmpty(), { scan = true }) { computers = false }
-        if (days && lines != null) Days(lines, schedule) { days = false }
+        if (days && lines != null) Days(lines, schedule, side) { days = false }
         AnimatedVisibility(scan, enter = fadeIn(swift()), exit = fadeOut(swift())) { Scan({ scan = false; scanned = it }) { scan = false } }
         (scanned ?: offered)?.let { code -> key(code) { Pair(app, code, agreed = scanned != null, { scan = true }) { scanned = null; answered() } } }
     }
@@ -129,68 +162,162 @@ fun about(vararg parts: String?) = parts.filterNot { it.isNullOrEmpty() }.joinTo
 
 @Composable
 fun Round(icon: Int, says: String, modifier: Modifier = Modifier, act: () -> Unit) = Box(
-    modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.extra.card).border(1.dp, MaterialTheme.extra.rim, CircleShape).clickable(role = Role.Button, onClick = act), Alignment.Center,
+    modifier.size(44.dp).pressable(22.dp, 14.dp, MaterialTheme.extra.card, MaterialTheme.colorScheme.surfaceContainerHighest, rim = true, act = act), Alignment.Center,
 ) { Symbol(icon, says, size = 22.dp, tint = MaterialTheme.colorScheme.onSurface) }
 
+/** The main button of its place. */
 @Composable
-fun Badge(icon: Int, tint: Tint, modifier: Modifier = Modifier) =
-    Box(modifier.size(42.dp).background(tint.back, RoundedCornerShape(14.dp)), Alignment.Center) { Symbol(icon, size = 20.dp, tint = tint.on) }
+fun Wide(text: String, modifier: Modifier = Modifier, icon: Int? = null, high: Dp = 56.dp, act: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth().heightIn(min = high).pressable(high / 2, if (high < 56.dp) 14.dp else 16.dp, colors.primary, MaterialTheme.extra.deep, act = act).padding(horizontal = 16.dp, vertical = 8.dp),
+        Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        if (icon != null) Symbol(icon, size = 22.dp, tint = colors.onPrimary)
+        Text(text, color = colors.onPrimary, textAlign = TextAlign.Center, style = if (high < 56.dp) MaterialTheme.typography.titleSmallEmphasized else MaterialTheme.typography.titleMediumEmphasized)
+    }
+}
+
+@Composable
+fun Badge(tint: Tint, shape: Shape = RoundedCornerShape(14.dp), content: @Composable () -> Unit) = Box(Modifier.size(42.dp).background(tint.back, shape), Alignment.Center) { content() }
+
+/** What stands in front of an entry: the icon of its category, or for a conversation the logo of the AI on a speech bubble. */
+@Composable
+private fun Mark(entry: Entry) {
+    val kind = kind(entry.category)
+    val ais = ais(entry)
+    if (ais.isEmpty()) Badge(kind.tint) { Symbol(kind.icon, size = 20.dp, tint = kind.tint.on) }
+    else Badge(kind.tint, RoundedCornerShape(14.dp, 14.dp, 14.dp, 4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { ais.take(2).forEach { Symbol(it.logo, it.name, size = if (ais.size == 1) 20.dp else 15.dp, tint = it.color) } }
+    }
+}
 
 /** The shape of one row in a group of [count]. */
-@Composable
-fun part(i: Int, count: Int) = ListItemDefaults.segmentedShapes(i, count).shape
+fun part(i: Int, count: Int, round: Dp): RoundedCornerShape {
+    val (top, bottom) = (if (i == 0) round else 4.dp) to (if (i == count - 1) round else 4.dp)
+    return RoundedCornerShape(top, top, bottom, bottom)
+}
 
-/** One row in a group of [count], as Material draws it. */
+/** One row in a group of [count], as Material draws it. It comes loose from the others while the finger is on it. */
 @Composable
 fun Bar(
-    i: Int, count: Int, color: Color = MaterialTheme.colorScheme.surfaceContainer, act: (() -> Unit)? = null, says: String? = null,
+    i: Int, count: Int, round: Dp = 24.dp, color: Color = MaterialTheme.colorScheme.surfaceContainer, act: (() -> Unit)? = null, says: String? = null,
     lead: @Composable (() -> Unit)? = null, trail: @Composable (() -> Unit)? = null, more: @Composable (() -> Unit)? = null, content: @Composable () -> Unit,
 ) {
-    val shape = part(i, count)
-    val space = PaddingValues(start = 14.dp, top = 12.dp, end = 16.dp, bottom = 12.dp)
+    val shape = part(i, count, round)
+    val loose = if (ValueAnimator.areAnimatorsEnabled()) RoundedCornerShape(20.dp) else shape
+    val shapes = ListItemDefaults.shapes(shape, shape, loose, loose, shape, shape)
+    val space = PaddingValues(start = 14.dp, top = 13.dp, end = 16.dp, bottom = 13.dp)
     val colors = ListItemDefaults.segmentedColors(containerColor = color, disabledContainerColor = color)
-    if (act == null) SegmentedListItem(ListItemDefaults.segmentedShapes(i, count), Modifier, true, lead, trail, null, more, Alignment.CenterVertically, colors, contentPadding = space, content = content)
-    else SegmentedListItem(act, ListItemDefaults.shapes(shape, shape, shape, shape, shape, shape), Modifier.semantics { if (says != null) onClick(says, null) }, true, lead, trail, null, more, Alignment.CenterVertically, null, null, colors, contentPadding = space, content = content)
+    if (act == null) SegmentedListItem(shapes, Modifier, true, lead, trail, null, more, Alignment.CenterVertically, colors, contentPadding = space, content = content)
+    else SegmentedListItem(act, shapes, Modifier.semantics { if (says != null) onClick(says, null) }, true, lead, trail, null, more, Alignment.CenterVertically, null, null, colors, contentPadding = space, content = content)
 }
 
-/** The name of the screen. It leads to something when there is a [pick]. */
+/** How far a page scrolls until its header is small. */
+val travel: Dp @Composable get() = with(LocalDensity.current) { 36.sp.toDp() - 4.dp }
+
+/** How small the header is, from 0 to 1. It is as small as it gets once the list has scrolled as [far] as [travel]. */
+fun LazyListState.fold(far: Float) = if (firstVisibleItemIndex > 0) 1f else (firstVisibleItemScrollOffset / far).coerceAtMost(1f)
+
+/**
+ * A screen: a large [title] with a second line over a panel. The header shrinks into one line, exactly as far as [list] scrolls. The first thing in the list must leave [travel] free.
+ * The title leads to something when there is a [pick]. It is [away] while something else shows it.
+ */
 @Composable
-fun Header(title: String, side: Dp, computers: () -> Unit, pick: (() -> Unit)? = null) = Row(
-    Modifier.statusBarsPadding().padding(horizontal = side).height(64.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-) {
-    Box(Modifier.weight(1f)) {
-        Row((if (pick == null) Modifier else Modifier.clip(CircleShape).clickable(onClickLabel = "Go to a day", role = Role.Button, onClick = pick)).heightIn(min = 48.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            Swap(title) { Text(it, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLargeEmphasized) }
-            if (pick != null) Symbol(R.drawable.ic_keyboard_arrow_down)
+fun Page(title: String, more: String, side: Dp, list: LazyListState, computers: () -> Unit, pick: (() -> Unit)? = null, away: Boolean = false, content: @Composable () -> Unit) {
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val far = with(LocalDensity.current) { travel.toPx() }
+    val panel = MaterialTheme.extra.panel
+    Header(title, more, Modifier.padding(top = top), side, { list.fold(far) }, pick, away = away) { Round(R.drawable.ic_devices, "Computers", act = computers) }
+    Box(Modifier.fillMaxSize().padding(top = top + 28.dp + with(LocalDensity.current) { 28.sp.toDp() }).graphicsLayer {
+        translationY = far * (1f - list.fold(far))
+        clip = true
+        shape = RoundedCornerShape(topStart = 31.dp, topEnd = 31.dp)
+    }.background(panel)) { Box(Modifier.fillMaxSize().graphicsLayer { translationY = far * (list.fold(far) - 1f) }) { content() } }
+}
+
+/** [fold] goes from 0, where the second line stands below the title, to 1, where both are one line. A tap on the title [does] what [pick] does. */
+@Composable
+fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: Float = 0f, away: Boolean = false, trail: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val quiet = if (pick == null) Modifier else Modifier.clearAndSetSemantics {}
+    val seen = if (away) 0f else 1f
+    Layout({
+        Box(if (pick == null) Modifier else Modifier.pressable(16.dp, 16.dp, Color.Transparent, colors.surfaceContainerHighest, label = does, on = !away, act = pick).semantics { contentDescription = "$title $more"; heading() })
+        Swap(title, Modifier.graphicsLayer { val size = lerp(1f, SMALL, fold()); scaleX = size; scaleY = size; transformOrigin = TransformOrigin(0f, 0f); alpha = seen }) {
+            Text(it, quiet.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.headlineLargeEmphasized)
+        }
+        Swap(more, Modifier.graphicsLayer { alpha = seen * (1f - fold() / 0.75f).coerceAtLeast(0f) }) { Text(it, quiet, colors.onSurfaceVariant, maxLines = 1, style = type.bodyLarge) }
+        Swap(more, Modifier.graphicsLayer { alpha = seen * (fold() * 2f - 1f).coerceAtLeast(0f) }.clearAndSetSemantics {}) { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.titleLargeEmphasized) }
+        if (pick == null) Box(Modifier) else Symbol(R.drawable.ic_keyboard_arrow_down, size = 28.dp, modifier = Modifier.graphicsLayer { val size = lerp(1f, 24f / 28f, fold()); scaleX = size; scaleY = size; rotationZ = turn; alpha = seen })
+        trail()
+    }, modifier) { (area, name, below, beside, arrow, last), space ->
+        val f = fold()
+        val size = lerp(1f, SMALL, f)
+        val x = (side + 4.dp * (1f - f)).toPx()
+        val y = lerp(8.dp, 14.dp, f).toPx()
+        val line = 40.sp.toPx() * size
+        val free = Constraints()
+        val button = last.measure(free)
+        val sign = arrow.measure(free)
+        val end = space.maxWidth - side.toPx() - button.width - 12.dp.toPx()
+        val gap = 4.dp.toPx()
+        val first = name.measure(Constraints(maxWidth = (end - (side + 4.dp).toPx() - gap - sign.width).toInt().coerceAtLeast(0)))
+        val second = below.measure(Constraints(maxWidth = (end - x).toInt().coerceAtLeast(0)))
+        val after = x + first.width * size + 6.dp.toPx()
+        val third = beside.measure(Constraints(maxWidth = (end - after - gap - sign.width).toInt().coerceAtLeast(0)))
+        val tip = lerp(x + first.width * size, after + third.width, f) + gap
+        val reach = 12.dp.toPx()
+        val press = area.measure(if (pick == null) Constraints.fixed(0, 0) else Constraints.fixed((tip + sign.width + 2 * reach - x).toInt(), (line + lerp(8.dp, 20.dp, f).toPx()).toInt()))
+        layout(space.maxWidth, (24.dp + 64.sp.toDp()).roundToPx()) {
+            press.place((x - reach).toInt(), 4.dp.roundToPx())
+            first.placeWithLayer(x.toInt(), y.toInt())
+            second.place(x.toInt(), (8.dp.toPx() + 40.sp.toPx() - 25.dp.toPx() * f).toInt())
+            third.place(after.toInt(), (y + (line - third.height) / 2).toInt())
+            sign.place(tip.toInt(), (y + (line - sign.height) / 2).toInt())
+            button.place((space.maxWidth - side.toPx() - button.width).toInt(), 6.dp.roundToPx())
         }
     }
-    Round(R.drawable.ic_devices, "Computers", act = computers)
+}
+private const val SMALL = 22f / 32f
+private operator fun <T> List<T>.component6() = this[5]
+
+/** Whether the person reads on: from when they scroll further into a list until they scroll back. */
+private class Reading(private val far: Float) : NestedScrollConnection {
+    var on by mutableStateOf(false)
+    private var run = 0f
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        run = if (consumed.y * run < 0) consumed.y else run + consumed.y
+        if (abs(run) > far) on = run < 0
+        return Offset.Zero
+    }
 }
 
+/** Leads through the app. It is [small] while the person reads on. */
 @Composable
-fun Panel(content: @Composable () -> Unit) =
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 31.dp, topEnd = 31.dp)).background(MaterialTheme.extra.panel)) { content() }
-
-@Composable
-private fun Dock(modifier: Modifier, tabs: @Composable RowScope.() -> Unit) = Row(
-    modifier.glass(RoundedCornerShape(30.dp), MaterialTheme.extra.dock, 18.dp, Shadow(18.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 6.dp))).padding(6.dp),
-    Arrangement.spacedBy(4.dp), content = tabs,
-)
+private fun Dock(small: Boolean, modifier: Modifier, tabs: @Composable (Dp) -> Unit) {
+    val f by animateFloatAsState(if (small) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "dock")
+    Row(
+        modifier.glass(RoundedCornerShape(30.dp), MaterialTheme.extra.dock, 12.dp, Shadow(18.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 6.dp)), depth = 12.dp).padding(lerp(6.dp, 4.dp, f)),
+        Arrangement.spacedBy(lerp(4.dp, 2.dp, f)),
+    ) { tabs(lerp(48.dp, 44.dp, f)) }
+}
 
 /** Leads to a screen. Once that is open and has been scrolled, it leads [back] to its start. */
 @Composable
-private fun Tab(active: Boolean, list: LazyListState, name: String, back: String, icon: Int, filled: Int, go: () -> Unit) {
+private fun Tab(active: Boolean, small: Boolean, size: Dp, list: LazyListState, name: String, back: String, icon: Int, filled: Int, go: () -> Unit) {
     val away by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 1 } }
     val colors = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (active) colors.primaryContainer else colors.primaryContainer.copy(alpha = 0f), swift(), label = "tab")
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
-        if (!active) null else if (away) back else name,
-        Modifier.height(48.dp).clip(CircleShape).background(fill).selectable(active, role = Role.Tab, onClick = go),
+        if (!active) null else if (small) "" else if (away) back else name,
+        Modifier.height(size).clip(CircleShape).background(fill).selectable(active, role = Role.Tab, onClick = go),
         { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) using SizeTransform(clip = false) { _, _ -> motion.fastSpatialSpec() } },
         Alignment.Center, "tab",
     ) { label ->
-        if (label == null) Box(Modifier.size(48.dp), Alignment.Center) { Symbol(icon, name, size = 22.dp, tint = colors.onSurface) }
+        if (label.isNullOrEmpty()) Box(Modifier.size(size), Alignment.Center) { Symbol(if (label == null) icon else filled, name, size = 22.dp, tint = if (label == null) colors.onSurface else colors.onPrimaryContainer) }
         else Row(Modifier.fillMaxHeight().padding(start = 12.dp, end = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Symbol(if (label == back) R.drawable.ic_arrow_upward else filled, size = 20.dp, tint = colors.onPrimaryContainer)
             Text(label, color = colors.onPrimaryContainer, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLargeEmphasized)
@@ -205,125 +332,135 @@ private fun Invite(scan: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.background, colors.primaryContainer)))) {
         val high = maxHeight
-        Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = high).fillMaxWidth().safeDrawingPadding().padding(start = 24.dp, end = 24.dp, bottom = 32.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-            Column(Modifier.padding(top = high * 0.13f, bottom = 24.dp).widthIn(max = 480.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-                Emblem()
-                Text("See what you did today", Modifier.semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineLargeEmphasized)
-                Text("Run strata pair on your computer, then scan the code it shows.", color = colors.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = high).fillMaxWidth().safeDrawingPadding().padding(start = 24.dp, top = high * 0.08f, end = 24.dp, bottom = 40.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+            Emblem()
+            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(vertical = 24.dp), Arrangement.spacedBy(14.dp)) {
+                Text("See what you did today", Modifier.semantics { heading() }, style = MaterialTheme.typography.displayMediumEmphasized)
+                Text("Run strata pair on your computer, then scan the code it shows.", Modifier.widthIn(max = 340.dp), colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
             }
-            Box(Modifier.widthIn(max = 480.dp)) { Wide("Scan the code", act = scan) }
+            Wide("Scan the code", Modifier.widthIn(max = 480.dp), R.drawable.ic_qr_code_scanner, act = scan)
         }
     }
 }
 
 @Composable
-private fun Emblem() = Box(Modifier.size(200.dp)) {
-    val shape = RoundedCornerShape(40.dp)
+private fun Emblem() = Box(Modifier.size(270.dp)) {
+    val shape = RoundedCornerShape(54.dp)
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.offset(58.dp, 20.dp).size(128.dp).rotate(16f).background(MaterialTheme.extra.sage.back, shape))
-    Box(Modifier.offset(14.dp, 48.dp).size(128.dp).rotate(-16f).background(colors.secondaryContainer, shape))
-    Box(Modifier.offset(36.dp, 38.dp).size(128.dp).dropShadow(shape, Shadow(26.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 12.dp))).background(colors.primary, shape), Alignment.Center) {
+    Box(Modifier.offset(87.dp, 44.dp).size(173.dp).rotate(16f).background(MaterialTheme.extra.sage.back, shape))
+    Box(Modifier.offset(11.dp, 43.dp).size(173.dp).rotate(-16f).background(colors.secondaryContainer, shape))
+    Box(Modifier.offset(49.dp, 51.dp).size(173.dp).dropShadow(shape, Shadow(26.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 12.dp))).background(colors.primary, shape), Alignment.Center) {
         // The mark fills the middle of its picture only, because Android cuts icons at the edges.
-        Icon(painterResource(R.drawable.logo), null, Modifier.requiredSize(184.dp), colors.onPrimary)
+        Icon(painterResource(R.drawable.logo), null, Modifier.requiredSize(248.dp), colors.onPrimary)
     }
 }
 
 /** Where entries will be: three cards that wait for them. */
 @Composable
-fun Empty() = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(top = 150.dp, bottom = 120.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+fun Empty() = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).padding(top = 110.dp + travel, bottom = 120.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
     val extra = MaterialTheme.extra
     val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(25.dp)
     @Composable
     fun Card(x: Dp, y: Dp, wide: Dp, high: Dp, turn: Float, back: Color, first: Color, bars: List<Dp>) = Column(
-        Modifier.offset(x, y).size(wide, high).rotate(turn).dropShadow(RoundedCornerShape(20.dp), Shadow(20.dp, extra.lift, offset = DpOffset(0.dp, 8.dp))).background(back, RoundedCornerShape(20.dp)).padding(16.dp),
-        Arrangement.spacedBy(10.dp),
-    ) { bars.forEachIndexed { i, bar -> Box(Modifier.size(bar, if (i == 0) 8.dp else 6.dp).background(if (i == 0) first else colors.outlineVariant, CircleShape)) } }
-    Box(Modifier.size(240.dp, 150.dp)) {
-        Card(5.dp, 44.dp, 104.dp, 92.dp, -10f, extra.peach.back, colors.primary.copy(alpha = 0.6f), listOf(40.dp, 65.dp, 50.dp))
-        Card(133.dp, 26.dp, 104.dp, 92.dp, 10f, extra.sage.back, colors.tertiary, listOf(40.dp, 65.dp, 50.dp))
-        Card(60.dp, 20.dp, 120.dp, 104.dp, 0f, extra.card, colors.primary, listOf(48.dp, 79.dp, 62.dp))
+        Modifier.offset(x, y).size(wide, high).rotate(turn).dropShadow(shape, Shadow(25.dp, extra.lift, offset = DpOffset(0.dp, 10.dp))).background(back, shape).padding(20.dp),
+        Arrangement.spacedBy(12.dp),
+    ) { bars.forEachIndexed { i, bar -> Box(Modifier.size(bar, if (i == 0) 10.dp else 8.dp).background(if (i == 0) first else colors.outlineVariant, CircleShape)) } }
+    Box(Modifier.size(300.dp, 188.dp)) {
+        Card(6.dp, 55.dp, 130.dp, 115.dp, -10f, extra.peach.back, colors.primary.copy(alpha = 0.6f), listOf(50.dp, 81.dp, 62.dp))
+        Card(166.dp, 32.dp, 130.dp, 115.dp, 10f, extra.sage.back, colors.tertiary, listOf(50.dp, 81.dp, 62.dp))
+        Card(75.dp, 25.dp, 150.dp, 130.dp, 0f, extra.card, colors.primary, listOf(60.dp, 99.dp, 78.dp))
     }
-    Text("Your day will show up here", Modifier.padding(top = 12.dp).semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
+    Text("Your day will show up here", Modifier.padding(top = 14.dp).semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmallEmphasized)
     Text("The first entry arrives after a few minutes at the computer.", color = colors.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
 }
 
 // Home.
 
+/** A project of this week: its name, the category that took most of it, and its time. */
+private class Project(val name: String, val category: String, val time: Long)
+
 @Composable
-private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, side: Dp, bottom: Dp, computers: () -> Unit, open: (Entry) -> Unit) = Column {
+private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, side: Dp, bottom: Dp, computers: () -> Unit, open: (Entry) -> Unit) = Page(today.weekday(), today.dated(), side, list, computers) {
     val (recent, week) = known.recent to known.week
     // The first thing from each computer, then the second. More would hide the rest of the screen.
     val steps = remember(known) { (0..3).flatMap { i -> known.hosts.mapNotNull { it.next.getOrNull(i) } }.take(3) }
     val notes = notes(app, known.hosts, computers)
-    val projects = remember(week) { week.filter { it.project.isNotEmpty() }.groupBy { it.project.lowercase() }.values.sortedByDescending { p -> p.maxOf { it.end } }.take(6).map { p -> p.maxBy { it.end }.project to spent(p) } }
+    val projects = remember(week) { week.filter { it.project.isNotEmpty() }.groupBy { it.project.lowercase() }.values.sortedByDescending { p -> p.maxOf { it.end } }.take(6).map { p ->
+        Project(p.maxBy { it.end }.project, p.groupBy { it.category }.maxBy { spent(it.value) }.key, spent(p))
+    } }
     val kinds = remember(week) { week.filter { it.category != "Idle" }.groupBy { it.category }.map { it.key to spent(it.value) }.sortedByDescending { it.second } }
-    Header(today.title(), side, computers)
-    Panel {
-        if (recent.isEmpty() && notes.isEmpty() && steps.isEmpty()) return@Panel Empty()
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side, end = side, bottom = bottom)) {
-            // Keeps the list at its start when something arrives above.
-            item("start") { Spacer(Modifier.height(8.dp)) }
-            items(notes.size, { "note ${notes[it].key}" }) { Box(arriving().padding(top = 12.dp)) { Notice(notes[it]) } }
-            fun section(title: String) = item(title) {
-                Text(title, arriving().padding(start = 4.dp, end = 4.dp, top = if (notes.isEmpty() && title == (if (steps.isEmpty()) "Recent" else "Pick up next")) 12.dp else 24.dp, bottom = 12.dp).semantics { heading() },
-                    MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMediumEmphasized)
+    if (recent.isEmpty() && notes.isEmpty() && steps.isEmpty()) return@Page Empty()
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = bottom)) {
+        // Keeps the list at its start when something arrives above.
+        item("start") { Spacer(Modifier.height(travel)) }
+        item("notes") {
+            Grow(notes, Modifier.fillMaxWidth(), { all -> all.map { it.key } }) { all ->
+                Column(Modifier.padding(horizontal = side).padding(top = if (all.isEmpty()) 0.dp else 16.dp), Arrangement.spacedBy(12.dp)) { all.forEach { Notice(it) } }
             }
-            if (steps.isNotEmpty()) {
-                section("Pick up next")
-                items(steps.size, { "next $it" }) { Box(arriving().padding(top = if (it == 0) 0.dp else 12.dp)) { Next(steps[it]) } }
-            }
-            if (recent.isNotEmpty()) {
-                section("Recent")
-                items(recent.size, { "recent ${recent[it].host} ${recent[it].id}" }) { i ->
-                    val entry = recent[i]
-                    val kind = kind(entry.category)
-                    Box(arriving().padding(top = if (i == 0) 0.dp else 2.dp)) {
-                        Bar(i, recent.size, act = { open(entry) }, says = "Show on the timeline", lead = { Badge(kind.icon, kind.tint) }, more = {
-                            Quiet(about(dayOf(entry.start).before(today) + span(entry), entry.project))
-                        }) { Text(entry.title, style = MaterialTheme.typography.titleMediumEmphasized) }
-                    }
+        }
+        fun section(title: String, first: Boolean = false) = item(title) {
+            Text(title, arriving().padding(start = side + 4.dp, end = side + 4.dp, top = if (first && notes.isEmpty()) 20.dp else 28.dp, bottom = 10.dp).semantics { heading() },
+                MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (steps.isNotEmpty()) {
+            section("Pick up next", true)
+            items(steps.size, { "next $it" }) { Next(steps[it], arriving().padding(start = side + 4.dp, end = side + 4.dp, top = if (it == 0) 0.dp else 20.dp)) }
+        }
+        if (recent.isNotEmpty()) {
+            section("Recent", steps.isEmpty())
+            items(recent.size, { "recent ${recent[it].host} ${recent[it].id}" }) { i ->
+                val entry = recent[i]
+                Box(arriving().padding(start = side, end = side, top = if (i == 0) 0.dp else 2.dp)) {
+                    Bar(i, recent.size, act = { open(entry) }, says = "Show on the timeline", lead = { Mark(entry) }, more = {
+                        Quiet(about(dayOf(entry.start).before(today) + span(entry), entry.project))
+                    }) { Text(entry.title, style = MaterialTheme.typography.titleMediumEmphasized) }
                 }
             }
-            if (projects.isNotEmpty()) {
-                section("Projects this week")
-                items(projects.size, { "project ${projects[it].first.lowercase()}" }) { i ->
-                    Box(arriving().padding(top = if (i == 0) 0.dp else 2.dp)) {
-                        Bar(i, projects.size, trail = {
-                            Text(duration(projects[i].second), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLargeEmphasized)
-                        }) { Text(projects[i].first, style = MaterialTheme.typography.titleMediumEmphasized) }
-                    }
+        }
+        if (projects.isNotEmpty()) {
+            section("Projects this week")
+            items(projects.size, { "project ${projects[it].name.lowercase()}" }) { i ->
+                val kind = kind(projects[i].category)
+                Row(arriving().fillMaxWidth().padding(horizontal = side + 4.dp).heightIn(min = 52.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                    Symbol(kind.icon, tint = kind.ink)
+                    Text(projects[i].name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Quiet(duration(projects[i].time))
                 }
             }
-            if (kinds.isNotEmpty()) {
-                section("Where the week went")
-                item("kinds") { Box(arriving()) { Shares(kinds) } }
-            }
+        }
+        if (kinds.isNotEmpty()) {
+            section("Where the week went")
+            item("kinds") { Box(arriving().padding(horizontal = side)) { Shares(kinds) } }
         }
     }
 }
 
 @Composable
-private fun Next(step: Step) = Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(4.dp)) {
+private fun Next(step: Step, modifier: Modifier) = Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(4.dp)) {
     Text(step.title, style = MaterialTheme.typography.titleMediumEmphasized)
     if (step.why.isNotEmpty()) Quiet(step.why)
-    if (step.project.isNotEmpty()) Text(step.project, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMediumEmphasized)
+    if (step.project.isNotEmpty()) Text(step.project, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMediumEmphasized)
 }
 
 @Composable
-private fun Shares(kinds: List<Pair<String, Long>>) = Column(Modifier.fillMaxWidth().card().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 20.dp), Arrangement.spacedBy(16.dp)) {
-    for ((kind, time) in kinds) Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
+private fun Shares(kinds: List<Pair<String, Long>>) = Column(Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).padding(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 22.dp), Arrangement.spacedBy(18.dp)) {
+    for ((name, time) in kinds) Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
+        val kind = kind(name)
         Row {
-            Text(kind, Modifier.weight(1f), style = MaterialTheme.typography.labelLargeEmphasized)
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Quiet(duration(time))
         }
-        Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)) {
-            Box(Modifier.fillMaxWidth((time.toFloat() / kinds[0].second.coerceAtLeast(1)).coerceAtLeast(0.03f)).fillMaxHeight().background(MaterialTheme.colorScheme.primary, CircleShape))
+        val part = (time.toFloat() / kinds[0].second.coerceAtLeast(1)).coerceAtLeast(0.04f)
+        Row(Modifier.height(12.dp), Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.weight(part).fillMaxHeight().background(kind.ink, CircleShape))
+            if (part < 0.97f) Box(Modifier.weight(1f - part).fillMaxHeight().background(kind.tint.back, CircleShape))
         }
     }
 }
 
-/** Something the person should know. [act] is what a tap on it does, and [button] what stands at its end. */
-private class Note(val key: String, val icon: Int, val tint: Tint, val title: String, val text: String, val act: (() -> Unit)? = null, val button: @Composable (() -> Unit)? = null)
+/** Something the person should know. [act] is what a tap on it does, and [button] what stands below it. */
+private class Note(val key: String, val title: String, val text: String, val act: (() -> Unit)? = null, val button: @Composable (() -> Unit)? = null)
 
 /** Says what is wrong, so that an old timeline never looks like a quiet day. */
 @Composable
@@ -337,25 +474,22 @@ private fun notes(app: App, hosts: List<Host>, computers: () -> Unit): List<Note
     val waited by produceState(false, life) {
         life.repeatOnLifecycle(Lifecycle.State.STARTED) { try { delay(6000); value = true; awaitCancellation() } finally { value = false } }
     }
-    val extra = MaterialTheme.extra
-    val red = MaterialTheme.colorScheme.run { Tint(errorContainer, onErrorContainer) }
-    return listOfNotNull(update).map { new -> Note("update", R.drawable.ic_system_update, extra.peach, new.title(), new.text()) { Go(app, new) } } + hosts.flatMap { host ->
+    return listOfNotNull(update).map { new -> Note("update", new.title(), new.text()) { Go(app, new) } } + hosts.flatMap { host ->
         when {
-            host.id in refused -> listOf(Note(host.id, R.drawable.ic_sync_problem, extra.amber, "${host.name} no longer knows this phone", "Add it again to see its new entries.", computers))
+            host.id in refused -> listOf(Note(host.id, "${host.name} no longer knows this phone", "Add it again to see its new entries.", computers))
             waited && host.id !in connected && host.seen in 1..<time - 3600 ->
-                listOf(Note(host.id, R.drawable.ic_sync_problem, extra.amber, "${host.name} is out of reach", "Last connected ${ago(host.seen, time)}. New entries arrive when it is awake.", computers))
-            else -> host.trouble.mapIndexed { i, it -> Note("${host.id} $i", R.drawable.ic_warning, red, "${host.name} needs a look", it, computers) }
+                listOf(Note(host.id, "${host.name} is out of reach", "Last connected ${ago(host.seen, time)}. New entries arrive when it is awake.", computers))
+            else -> host.trouble.mapIndexed { i, it -> Note("${host.id} $i", "${host.name} needs a look", it, computers) }
         }
     }
 }
 
 @Composable
-private fun Notice(note: Note) = Row(
-    Modifier.fillMaxWidth().card().then(note.act?.let { Modifier.clickable(onClickLabel = "Show the computers", onClick = it) } ?: Modifier).padding(14.dp),
-    Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+private fun Notice(note: Note) = Column(
+    Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).then(note.act?.let { Modifier.clickable(onClickLabel = "Show the computers", onClick = it) } ?: Modifier).padding(20.dp),
+    Arrangement.spacedBy(16.dp),
 ) {
-    Badge(note.icon, note.tint)
-    Swap(note.title to note.text, Modifier.weight(1f), Alignment.CenterStart) { (title, text) ->
+    Swap(note.title to note.text, Modifier.fillMaxWidth()) { (title, text) ->
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
             Quiet(text)
@@ -378,16 +512,17 @@ private fun Update.text() = when (phase) {
     Phase.Failed -> "The current version keeps working."
 }
 
-/** The button that brings the new version one step further. */
+/** The button that brings the new version one step further, and a wave in its place while the phone installs it. */
 @Composable
-fun Go(app: App, new: Update) {
+fun Go(app: App, new: Update, modifier: Modifier = Modifier) {
     val work = rememberCoroutineScope()
     LifecycleResumeEffect(Unit) {
         work.launch { app.updates.resume() }
         onPauseOrDispose { }
     }
-    val text = when (new.phase) { Phase.Ready -> "Install"; Phase.Asking -> "Open"; Phase.Installing -> return; Phase.Failed -> "Retry" }
-    Button({ if (new.phase == Phase.Asking) app.updates.allow() else work.launch { app.updates.install() } }, Modifier.heightIn(min = 44.dp), shape = CircleShape) {
-        Text(text, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLargeEmphasized)
+    val text = when (new.phase) { Phase.Ready -> "Install"; Phase.Asking -> "Open"; Phase.Installing -> null; Phase.Failed -> "Retry" }
+    Swap(text, modifier, Alignment.Center) {
+        if (it == null) Box(Modifier.fillMaxWidth().height(44.dp), Alignment.Center) { LinearWavyProgressIndicator(Modifier.fillMaxWidth()) }
+        else Wide(it, high = 44.dp) { if (new.phase == Phase.Asking) app.updates.allow() else work.launch { app.updates.install() } }
     }
 }

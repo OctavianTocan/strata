@@ -1,32 +1,49 @@
 package strata
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.TextStyle
+import java.time.temporal.WeekFields
+import java.util.Locale
 
 /** One row of the schedule. */
 sealed interface Line {
@@ -65,7 +82,7 @@ private fun List<Line>.dayAt(row: Int): LocalDate? {
 
 /** All days in one list, like the schedule of a calendar. */
 @Composable
-fun Timeline(lines: List<Line>, list: LazyListState, side: Dp, bottom: Dp, aim: Entry?, reached: () -> Unit, pick: () -> Unit, computers: () -> Unit) {
+fun Timeline(lines: List<Line>, list: LazyListState, side: Dp, bottom: Dp, aim: Entry?, reached: () -> Unit, picking: Boolean, pick: () -> Unit, computers: () -> Unit) {
     val today = dayOf(clock())
     val month by remember(lines) { derivedStateOf { YearMonth.from(lines.dayAt(list.firstVisibleItemIndex - 1) ?: LocalDate.now()) } }
     var open by rememberSaveable { mutableStateOf(emptySet<String>()) }
@@ -77,28 +94,23 @@ fun Timeline(lines: List<Line>, list: LazyListState, side: Dp, bottom: Dp, aim: 
         list.scrollToItem(found + 1, if (lines[found - 1] is Line.Day) 0 else -edge)
         reached()
     }
-    Column {
-        Header(month.title(), side, computers, pick)
-        Panel {
-            if (lines.size == 2 && lines[1] == Line.Nothing) return@Panel Empty()
-            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side - 8.dp, end = side, bottom = bottom)) {
-                // Keeps the list at its start when a new entry arrives above.
-                item("start") { Spacer(Modifier.height(12.dp)) }
-                lines.forEachIndexed { i, line ->
-                    val first = lines.getOrNull(i - 1) is Line.Day
-                    val last = i == lines.lastIndex || lines[i + 1] is Line.Month || lines[i + 1] is Line.Day
-                    val place = Modifier.padding(start = 64.dp, top = if (first) 8.dp else 0.dp, bottom = if (last) 12.dp else 6.dp)
-                        .heightIn(min = if (first && last) 62.dp else 0.dp)
-                    when (line) {
-                        is Line.Day -> stickyHeader(line.day.toEpochDay(), "day") { Date(line, line.day == today, list) }
-                        is Line.Month -> item(line.month.toString(), "month") { Month(line.month) }
-                        is Line.Work -> line.entry.run { host + id }.let { id ->
-                            item(id, "work") { Box(arriving().then(place)) { Work(line.entry, id in open) { open = if (id in open) open - id else open + id } } }
-                        }
-                        is Line.Idle -> item(line.id, "idle") { Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Idle(line.seconds) } }
-                        Line.Nothing -> item("nothing", "nothing") {
-                            Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Text("Nothing yet today.", Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge) }
-                        }
+    Page(month.name(), "${month.year}", side, list, computers, pick, picking) {
+        if (lines.size == 2 && lines[1] == Line.Nothing) return@Page Empty()
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side - 8.dp, end = side, bottom = bottom)) {
+            // Keeps the list at its start when a new entry arrives above.
+            item("start") { Spacer(Modifier.height(travel + 16.dp)) }
+            lines.forEachIndexed { i, line ->
+                val alone = lines.getOrNull(i - 1) is Line.Day && (i == lines.lastIndex || lines[i + 1] !is Line.Work && lines[i + 1] !is Line.Idle)
+                val place = Modifier.padding(start = 64.dp, bottom = 6.dp).heightIn(min = if (alone) 62.dp else 0.dp)
+                when (line) {
+                    is Line.Day -> stickyHeader(line.day.toEpochDay(), "day") { Date(line, line.day == today, list) }
+                    is Line.Month -> item(line.month.toString(), "month") { Month(line.month) }
+                    is Line.Work -> line.entry.run { host + id }.let { id ->
+                        item(id, "work") { Box(arriving().then(place)) { Work(line.entry, id in open) { open = if (id in open) open - id else open + id } } }
+                    }
+                    is Line.Idle -> item(line.id, "idle") { Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Idle(line.seconds) } }
+                    Line.Nothing -> item("nothing", "nothing") {
+                        Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Text("Nothing yet today.", Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge) }
                     }
                 }
             }
@@ -107,9 +119,9 @@ fun Timeline(lines: List<Line>, list: LazyListState, side: Dp, bottom: Dp, aim: 
 }
 
 @Composable
-private fun Month(month: YearMonth) = Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-    Text(month.title(), Modifier.semantics { heading() }, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMediumEmphasized)
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+private fun Month(month: YearMonth) = Row(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp).semantics(mergeDescendants = true) { heading() }, Arrangement.spacedBy(8.dp)) {
+    Text(month.name(), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineLargeEmphasized)
+    Text("${month.year}", Modifier.alignByBaseline(), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
 }
 
 /** Takes no height of its own, so the rows of the day stand beside it. It stays at the top while they pass and leaves with the last of them. */
@@ -120,9 +132,9 @@ private fun Date(line: Line.Day, today: Boolean, list: LazyListState) {
         Modifier.layout { date, _ -> date.measure(Constraints()).run { layout(width, 0) { place(0, 0) } } }
             .graphicsLayer {
                 val end = list.layoutInfo.visibleItemsInfo.find { it.index == line.last + 1 } ?: return@graphicsLayer
-                translationY = (end.offset + end.size - 12.dp.toPx() - 70.dp.toPx()).coerceAtMost(0f)
+                translationY = (end.offset + end.size - 6.dp.toPx() - 62.dp.toPx()).coerceAtMost(0f)
             }
-            .padding(top = 12.dp).width(56.dp).clearAndSetSemantics { contentDescription = line.day.title(); heading() },
+            .padding(top = 4.dp).width(56.dp).clearAndSetSemantics { contentDescription = line.day.title(); heading() },
         Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally,
     ) {
         Text(line.day.weekday().take(3), color = if (today) colors.primary else colors.onSurfaceVariant, style = MaterialTheme.typography.labelMediumEmphasized)
@@ -132,20 +144,37 @@ private fun Date(line: Line.Day, today: Boolean, list: LazyListState) {
     }
 }
 
+/** One entry. A conversation with an AI looks like a speech bubble and names the AI. */
 @Composable
 private fun Work(entry: Entry, open: Boolean, turn: () -> Unit) {
     val tint = kind(entry.category).tint
+    val ais = ais(entry)
+    val talk = ais.isNotEmpty()
+    val type = MaterialTheme.typography
+    val f by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "open")
+    val round = lerp(if (talk) 24.dp else 16.dp, 28.dp, f)
     CompositionLocalProvider(LocalContentColor provides tint.on) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tint.back).clickable(onClickLabel = if (open) "Show less" else "Show more", onClick = turn)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(round, round, round, if (talk) lerp(4.dp, 6.dp, f) else round)).background(tint.back)
+                .clickable(onClickLabel = if (open) "Show less" else "Show more", onClick = turn)
+                .padding(lerp(16.dp, 20.dp, f), lerp(if (talk) 13.dp else 12.dp, 18.dp, f), lerp(16.dp, 20.dp, f), lerp(if (talk) 13.dp else 12.dp, 20.dp, f)),
         ) {
-            Text(entry.title, style = MaterialTheme.typography.titleMediumEmphasized)
-            Text(span(entry), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium)
-            Unfold(open) {
-                Column(Modifier.padding(top = 10.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp)) {
-                    if (entry.summary.isNotEmpty()) Text(entry.summary, style = MaterialTheme.typography.bodyMedium)
-                    Text(about(duration(entry.end - entry.start), entry.project, entry.source), style = MaterialTheme.typography.labelMediumEmphasized)
+            Grow(open, Modifier.fillMaxWidth()) { open ->
+                Column(verticalArrangement = Arrangement.spacedBy(if (open) 6.dp else 2.dp)) {
+                    Text(entry.title, style = if (open) type.titleLargeEmphasized else type.titleMediumEmphasized)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text(if (talk) "${span(entry)} ·" else span(entry), style = type.bodyMedium)
+                        for (ai in ais) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Symbol(ai.logo, size = 16.dp, tint = ai.color)
+                            Text(ai.name, style = type.bodyMedium)
+                        }
+                    }
+                    if (!open) return@Column
+                    if (entry.summary.isNotEmpty()) Text(entry.summary, style = type.bodyLarge)
+                    FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+                        for (fact in listOf(duration(entry.end - entry.start), entry.project, if (talk) "" else entry.source)) if (fact.isNotEmpty())
+                            Text(fact, Modifier.background(MaterialTheme.extra.card, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 6.dp), style = type.labelMediumEmphasized)
+                    }
                 }
             }
         }
@@ -158,22 +187,64 @@ private fun Idle(seconds: Long) = Row(Modifier.padding(horizontal = 16.dp, verti
     Text("Idle · ${duration(seconds)}", color = MaterialTheme.extra.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
-/** A month to pick from. Days without entries cannot be chosen. */
+/** A month to pick a day from. It grows out of the title of the timeline and shrinks back into it. Days without entries cannot be chosen. */
 @Composable
-fun Days(lines: List<Line>, list: LazyListState, close: () -> Unit) = Drawer("Go to a day", close, 0.dp, 0.dp) { shut ->
-    val days = remember(lines) { lines.withIndex().mapNotNull { (i, line) -> (line as? Line.Day)?.let { it.day.toEpochDay() to i } }.toMap() }
-    val years = days.keys.map { LocalDate.ofEpochDay(it).year }
-    val start = remember { lines.dayAt(list.firstVisibleItemIndex - 1) }
-    val state = rememberDatePickerState(start, start?.let(YearMonth::from), yearRange = years.min()..years.max(), selectableDates = object : SelectableDates {
-        override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / 86_400_000 in days
-        override fun isSelectableYear(year: Int) = year in years
-    })
+fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
+    val rows = remember(lines) { lines.withIndex().mapNotNull { (i, line) -> (line as? Line.Day)?.let { it.day to i } }.toMap() }
+    val here = remember { lines.dayAt(list.firstVisibleItemIndex - 1) ?: rows.keys.max() }
+    var month by rememberSaveable { mutableStateOf(YearMonth.from(here)) }
+    var open by remember { mutableStateOf(false) }
+    val f by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "days") { if (!open) close() }
+    LaunchedEffect(Unit) { open = true }
+    BackHandler { open = false }
+    val extra = MaterialTheme.extra
+    val colors = MaterialTheme.colorScheme
     val work = rememberCoroutineScope()
-    LaunchedEffect(state.selectedDateMillis) {
-        val day = (state.selectedDateMillis ?: return@LaunchedEffect) / 86_400_000
-        if (day == start?.toEpochDay()) return@LaunchedEffect
-        work.launch { list.scrollToItem(if (day == days.keys.max()) 0 else days.getValue(day) + 1) }
-        shut()
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val far = with(LocalDensity.current) { travel.toPx() }
+    val first = WeekFields.of(Locale.getDefault()).firstDayOfWeek
+    val before = (month.atDay(1).dayOfWeek.value - first.value + 7) % 7
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { open = false } })
+        val wide = minOf(396.dp, maxWidth - (side - 8.dp) * 2)
+        val high by animateDpAsState(minOf(144.dp + 48.dp * ((before + month.lengthOfMonth() + 6) / 7), maxHeight - top - 4.dp), MaterialTheme.motionScheme.defaultSpatialSpec(), label = "weeks")
+        Box(
+            Modifier.padding(start = side - 8.dp).offset(y = top + lerp(4.dp, -4.dp, f)).size(lerp(220.dp, wide, f), lerp(48.dp, high, f)).graphicsLayer { alpha = (f * 5f).coerceIn(0f, 1f) }
+                .glass(RoundedCornerShape(lerp(16.dp, 31.dp, f)), extra.sheet, 40.dp, Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp))).pointerInput(Unit) {},
+        ) {
+            Swap(month, Modifier.padding(top = 92.dp).wrapContentWidth(Alignment.Start, unbounded = true).width(wide).graphicsLayer { alpha = (f * 1.5f - 0.5f).coerceIn(0f, 1f) }) { month ->
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 20.dp), Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.padding(top = 8.dp, bottom = 8.dp).clearAndSetSemantics {}) {
+                        for (i in 0L..6L) Text(first.plus(i).getDisplayName(TextStyle.NARROW, Locale.ENGLISH), Modifier.weight(1f), colors.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+                    }
+                    val shift = (month.atDay(1).dayOfWeek.value - first.value + 7) % 7
+                    for (week in (1 - shift)..month.lengthOfMonth() step 7) Row {
+                        for (date in week until week + 7) Box(Modifier.weight(1f), Alignment.Center) {
+                            if (date !in 1..month.lengthOfMonth()) return@Box
+                            val day = month.atDay(date)
+                            val row = rows[day]
+                            Box(Modifier.size(44.dp).pressable(
+                                22.dp, 14.dp, if (day == here) colors.primary else Color.Transparent, if (day == here) extra.deep else colors.surfaceContainerHighest, on = row != null,
+                            ) {
+                                work.launch { list.scrollToItem(if (day == rows.keys.max()) 0 else row!! + 1) }
+                                open = false
+                            }.semantics { contentDescription = day.title(); selected = day == here }, Alignment.Center) {
+                                Text("$date", Modifier.clearAndSetSemantics {}, (if (day == here) colors.onPrimary else colors.onSurface).copy(alpha = if (row == null) 0.38f else 1f), style = MaterialTheme.typography.labelLargeEmphasized)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Header(month.name(), "${month.year}", Modifier.padding(top = top), side, { list.fold(far) * (1f - f).coerceIn(0f, 1f) }, { open = false }, "Close", 180f * f) {
+            Row(Modifier.padding(end = 4.dp).graphicsLayer { alpha = (f * 1.5f - 0.5f).coerceIn(0f, 1f) }, Arrangement.spacedBy(2.dp)) {
+                @Composable
+                fun Step(by: Long, says: String, shape: Shape, on: Boolean) = Box(
+                    Modifier.size(44.dp).clip(shape).pressable(8.dp, 16.dp, extra.card, colors.surfaceContainerHighest, on = on) { month = month.plusMonths(by) }, Alignment.Center,
+                ) { Symbol(R.drawable.ic_keyboard_arrow_down, says, Modifier.rotate(if (by < 0) 90f else -90f), tint = colors.onSurface.copy(alpha = if (on) 1f else 0.38f)) }
+                Step(-1, "Month before", RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp), month > YearMonth.from(rows.keys.min()))
+                Step(1, "Next month", RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp), month < YearMonth.from(rows.keys.max()))
+            }
+        }
     }
-    DatePicker(state, Modifier.align(Alignment.CenterHorizontally).requiredWidth(360.dp), title = null, headline = null, showModeToggle = false, colors = DatePickerDefaults.colors(containerColor = Color.Transparent))
 }

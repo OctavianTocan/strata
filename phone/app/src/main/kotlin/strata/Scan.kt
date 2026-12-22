@@ -30,6 +30,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -75,16 +77,20 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     // Without the empty pointerInput, taps would reach the screen behind.
     Box(Modifier.fillMaxSize().background(Color(0xFF1C1B18)).pointerInput(Unit) {}) {
-        if (allowed && !broken) Camera({ broken = true }) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); found(it) }
+        // The hint is glass over the picture of the camera.
+        val picture = rememberGraphicsLayer().let { layer -> remember { Under(layer) { 0 } } }
+        if (allowed && !broken) Box(Modifier.fillMaxSize().recorded(picture)) { Camera({ broken = true }) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); found(it) } }
         else if (broken || refused) Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (broken) "The camera could not be opened." else "Strata needs the camera to read the code on your computer.", color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
             if (!broken) Button({
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
             }, Modifier.padding(top = 20.dp).heightIn(min = 44.dp)) { Text("Open settings", style = MaterialTheme.typography.labelLargeEmphasized) }
         }
-        if (allowed && !broken) Column(Modifier.align(Alignment.Center).padding(bottom = 88.dp), Arrangement.spacedBy(32.dp), Alignment.CenterHorizontally) {
-            Box(Modifier.size(264.dp).border(3.dp, Color.White, RoundedCornerShape(31.dp)))
-            Text("Point at the code on your computer", color = Color.White, style = MaterialTheme.typography.titleMediumEmphasized)
+        if (allowed && !broken) CompositionLocalProvider(LocalUnder provides picture) {
+            Box(Modifier.align(Alignment.Center).padding(bottom = 88.dp).size(264.dp).border(3.dp, Color.White, RoundedCornerShape(31.dp)))
+            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp, 28.dp).glass(RoundedCornerShape(22.dp), Color.White.copy(alpha = 0.10f), 36.dp, Shadow(0.dp, Color.Transparent)).padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Text("Point at the code on your computer", color = Color.White, style = MaterialTheme.typography.titleMediumEmphasized)
+            }
         }
         Round(R.drawable.ic_close, "Close", Modifier.statusBarsPadding().padding(start = 16.dp, top = 10.dp), close)
     }

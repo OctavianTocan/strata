@@ -267,7 +267,25 @@ fn look_t3(store: &Store, config: &Config, db: &Connection) -> Result<()> {
         place.changed = changed;
         store.set_place(&name, &place)?;
     }
-    Ok(())
+    let mut named = Vec::new();
+    for mut e in store.without_ai()? {
+        // An entry's id is its stretch's key, its start and a number.
+        let stretch = e.id.rsplitn(3, ':').nth(2).map(|key| store.stretch(key)).transpose()?.flatten();
+        e.ai = stretch.map(|s| t3_ais(db, &s.conversation, &e)).transpose()?.unwrap_or_default();
+        if !e.ai.is_empty() {
+            named.push(e);
+        }
+    }
+    store.put(&[], &named)
+}
+
+/// The AIs that ran in a thread during an entry, in the order they began.
+fn t3_ais(db: &Connection, thread: &str, e: &Entry) -> Result<String> {
+    let sql = "select p.driver from orchestration_v2_projection_runs r join orchestration_v2_projection_provider_threads p using (provider_thread_id)
+        where r.thread_id = ?1 and r.requested_at <= ?2 and coalesce(r.completed_at, '9') >= ?3 group by p.driver order by min(r.ordinal)";
+    // A run begins a moment after the message that asks for it.
+    let ais: Vec<String> = db.prepare(sql)?.query_map([thread, &iso(e.end + 5), &iso(e.start)], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ais.join(","))
 }
 
 // ---- Reading messages ----
@@ -406,7 +424,12 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
         return store.finished(&s.key, done, after.unwrap_or(s.tail));
     }
     let old = store.stretch_entries(&s.key, s.tail)?;
-    let entries = split(store, &project, &text, &all, &s).await?;
+    let mut entries = split(store, &project, &text, &all, &s).await?;
+    if let Some(db) = t3_database().filter(|_| s.source == "T3 Code") {
+        for e in &mut entries {
+            e.ai = t3_ais(&db, &s.conversation, e)?;
+        }
+    }
     store.put(&old, &entries)?;
     // The last entry may go on in the next part, unless it already fills this whole part.
     let begins = entries.last().map(|e| e.start).unwrap_or(s.tail);
