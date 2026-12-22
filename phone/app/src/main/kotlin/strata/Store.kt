@@ -14,7 +14,9 @@ import org.json.JSONObject
 data class Entry(
     val host: String, val id: String, val start: Long, val end: Long,
     val title: String, val summary: String, val project: String, val category: String, val source: String, val ai: String,
-)
+) {
+    val key get() = host + id
+}
 
 data class Step(val title: String, val why: String, val project: String)
 

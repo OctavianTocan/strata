@@ -9,6 +9,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,7 +48,13 @@ class Main : ComponentActivity() {
         // Otherwise Android puts its own bar behind the three buttons.
         window.isNavigationBarContrastEnforced = false
         if (saved == null) offered = Code.from(intent.dataString)
-        setContent { Strata(app, offered) { offered = null } }
+        var ready = false
+        setContent { Strata(app, offered, { ready = true }) { offered = null } }
+        // Android's opening picture stays until the first entries are read, so the app never starts empty.
+        val view = findViewById<View>(android.R.id.content)
+        view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw() = ready.also { if (it) view.viewTreeObserver.removeOnPreDrawListener(this) }
+        })
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -92,7 +92,7 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
                 Text("Point at the code on your computer", color = Color.White, style = MaterialTheme.typography.titleMediumEmphasized)
             }
         }
-        Round(R.drawable.ic_close, "Close", Modifier.statusBarsPadding().padding(start = 16.dp, top = 10.dp), close)
+        Round(R.drawable.ic_close, "Close", Modifier.statusBarsPadding().padding(start = 16.dp, top = 10.dp), act = close)
     }
 }
 
