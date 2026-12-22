@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -41,6 +42,9 @@ fun <T> swift(millis: Int = 180) = tween<T>(millis, easing = CubicBezierEasing(0
 fun <T> Swap(now: T, modifier: Modifier = Modifier, content: @Composable (T) -> Unit) = AnimatedContent(
     now, modifier, { fadeIn(swift()) togetherWith fadeOut(swift()) using SizeTransform(clip = false) { _, _ -> swift() } }, label = "swap",
 ) { content(it) }
+
+/** Fades a row in and out. Its place follows the rows above at once, or it would lie over a text that unfolds there. */
+fun LazyItemScope.arriving() = Modifier.animateItem(swift(), null, swift())
 
 /** Lets a list slip under what is above it. The edge is sharp again at the top of the list. */
 @Composable

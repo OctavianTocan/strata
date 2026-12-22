@@ -99,7 +99,7 @@ private fun Day(app: App, hosts: List<Host>, day: LocalDate, aim: Entry?, again:
                 val above = entries.getOrNull(i - 1)
                 var more by remember { mutableStateOf(false) }
                 val (strong, soft) = MaterialTheme.colorScheme.run { primary to lerp(background, primary, 0.28f) }
-                Row(Modifier.animateItem().fillMaxWidth().clickable(more, if (id in open) "Show less" else "Show more") { open = if (id in open) open - id else open + id }
+                Row(arriving().fillMaxWidth().clickable(more, if (id in open) "Show less" else "Show more") { open = if (id in open) open - id else open + id }
                     .padding(horizontal = 20.dp).height(IntrinsicSize.Min)) {
                     Quiet(hour(e.start), Modifier.widthIn(min = 44.dp).padding(top = 13.dp))
                     Spacer(Modifier.padding(start = 12.dp, end = 14.dp).width((wide * 9 - 5).dp).fillMaxHeight().drawBehind {

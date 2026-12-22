@@ -135,33 +135,33 @@ private fun Home(app: App, known: Known, today: LocalDate, again: Flow<Unit>, co
             }
             item("notices") { Notices(app, hosts, computers) }
             if (steps.isNotEmpty()) {
-                item("next") { Section("Pick up next", Modifier.animateItem()) }
+                item("next") { Section("Pick up next", arriving()) }
                 items(steps.size, { "next $it" }) { i ->
                     val step = steps[i]
-                    Column(Modifier.animateItem().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                    Column(arriving().padding(horizontal = 20.dp, vertical = 10.dp)) {
                         Text(step.title, style = MaterialTheme.typography.name)
                         Text(step.why, Modifier.padding(top = 2.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                         if (step.project.isNotEmpty()) Quiet(step.project, Modifier.padding(top = 2.dp))
                     }
                 }
             }
-            item("recent") { Section("Recent", Modifier.animateItem()) }
+            item("recent") { Section("Recent", arriving()) }
             if (recent.isEmpty()) item("none") {
                 Text("Nothing yet. The first entries appear a few minutes after a computer starts.", Modifier.padding(horizontal = 20.dp, vertical = 10.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
             }
             items(recent.size, { "recent ${recent[it].host} ${recent[it].id}" }) { i ->
                 val e = recent[i]
-                Column(Modifier.animateItem().fillMaxWidth().clickable(onClickLabel = "Show on the timeline") { open(e) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Column(arriving().fillMaxWidth().clickable(onClickLabel = "Show on the timeline") { open(e) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
                     Text(e.title, style = MaterialTheme.typography.name)
                     Quiet(about(moment(e.end), e.project, names[e.host].takeIf { hosts.size > 1 }), Modifier.padding(top = 2.dp))
                 }
             }
             val projects = week.filter { it.project.isNotEmpty() }.groupBy { it.project.lowercase() }.values.sortedByDescending { p -> p.maxOf { it.end } }.take(6)
             if (projects.isNotEmpty()) {
-                item("projects") { Section("Projects this week", Modifier.animateItem()) }
+                item("projects") { Section("Projects this week", arriving()) }
                 items(projects.size, { "project ${projects[it][0].project.lowercase()}" }) { i ->
                     val last = projects[i].maxBy { it.end }
-                    Row(Modifier.animateItem().padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp)) {
+                    Row(arriving().padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(last.project, style = MaterialTheme.typography.name)
                             Quiet(last.title, Modifier.padding(top = 2.dp), 2)
@@ -172,10 +172,10 @@ private fun Home(app: App, known: Known, today: LocalDate, again: Flow<Unit>, co
             }
             val kinds = week.groupBy { it.category }.map { it.key to spent(it.value) }.sortedByDescending { it.second }
             if (kinds.isNotEmpty()) {
-                item("kinds") { Section("Where the week went", Modifier.animateItem()) }
+                item("kinds") { Section("Where the week went", arriving()) }
                 items(kinds.size, { "kind ${kinds[it].first}" }) { i ->
                     val (kind, time) = kinds[i]
-                    Column(Modifier.animateItem().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Column(arriving().padding(horizontal = 20.dp, vertical = 8.dp)) {
                         Row {
                             Text(kind, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                             Quiet(duration(time), Modifier.align(Alignment.CenterVertically))
