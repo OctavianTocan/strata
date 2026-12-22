@@ -43,6 +43,8 @@ class Main : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         enableEdgeToEdge()
+        // Otherwise Android puts its own bar behind the three buttons.
+        window.isNavigationBarContrastEnforced = false
         if (saved == null) offered = Code.from(intent.dataString)
         setContent { Strata(app, offered) { offered = null } }
     }

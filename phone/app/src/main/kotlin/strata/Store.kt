@@ -63,7 +63,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "strata.db", null, 1) 
     fun newest(count: Int): List<Entry> =
         list("select host, id, start, end, title, summary, project, category, source from entry order by end desc limit $count", row = ::entry)
 
-    fun firstStart(): Long? = list("select min(start) from entry") { if (it.isNull(0)) null else it.getLong(0) }.first()
+    fun all(): List<Entry> = list("select host, id, start, end, title, summary, project, category, source from entry order by start desc, end", row = ::entry)
 
     fun add(host: Host) {
         writableDatabase.execSQL(

@@ -29,6 +29,8 @@ android {
         }
     }
     buildTypes {
+        // A test build stands next to the real app, with its own computers and entries.
+        debug { applicationIdSuffix = ".test" }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
