@@ -28,7 +28,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -42,6 +44,7 @@ import kotlinx.coroutines.withContext
 fun Scan(found: (Code) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
+    val haptics = LocalHapticFeedback.current
     var allowed by remember { mutableStateOf(context.checkSelfPermission(CAMERA) == PERMISSION_GRANTED) }
     var broken by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(RequestPermission()) { allowed = it }
@@ -57,7 +60,7 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
     }
     BackHandler(onBack = close)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (allowed && !broken) Camera({ broken = true }, found)
+        if (allowed && !broken) Camera({ broken = true }) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); found(it) }
         else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (broken) "The camera could not be opened." else "Strata needs the camera to read the code on your computer.", color = Color.White, style = MaterialTheme.typography.bodyLarge)
             if (!broken) Button({

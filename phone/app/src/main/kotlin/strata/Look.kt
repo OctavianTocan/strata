@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,9 +39,9 @@ private val dark = darkColorScheme(
 
 /** Four text sizes for the whole app. */
 private val type = Typography(
-    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp),
+    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp, lineBreak = LineBreak.Heading),
     titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
+    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, lineBreak = LineBreak.Paragraph),
     bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontFeatureSettings = "tnum"),
 )
 val Typography.name get() = bodyLarge.copy(fontWeight = FontWeight.Medium, lineHeight = 22.sp)
@@ -51,11 +52,11 @@ fun Look(content: @Composable () -> Unit) = MaterialExpressiveTheme(
     motionScheme = MotionScheme.expressive(), typography = type, content = content,
 )
 
-/** Reads from the store away from the screen's thread, and again whenever something changed. Null until the first answer. */
+/** Reads from the store away from the screen's thread, and again whenever something changed. Null until the first answer, and the last answer until the next one. */
 @Composable
 fun <T> Store.read(vararg keys: Any?, read: Store.() -> T): T? {
     val version by version.collectAsState()
-    val value = remember(*keys) { mutableStateOf<T?>(null) }
+    val value = remember { mutableStateOf<T?>(null) }
     LaunchedEffect(version, *keys) { value.value = withContext(Dispatchers.IO) { read() } }
     return value.value
 }
