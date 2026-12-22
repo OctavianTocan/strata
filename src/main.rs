@@ -15,10 +15,10 @@ mod screen_mac;
 mod setup;
 mod store;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use config::Config;
-use std::sync::Arc;
-use store::Store;
+use std::{collections::HashSet, sync::Arc};
+use store::{Entry, Store};
 
 const HELP: &str = "\
 strata setup          sign in, start at login, choose what to read, pair a phone
@@ -26,6 +26,7 @@ strata pair           show a code for another phone
 strata phones         list paired phones
 strata forget <name>  stop a phone from connecting
 strata status         show what is working and what needs attention
+strata import <file>  add entries from a file, one JSON object per line
 strata login          sign in with ChatGPT again
 strata logout         sign out of ChatGPT
 strata uninstall      stop and remove the program, keep the timeline
@@ -51,6 +52,10 @@ async fn main() -> Result<()> {
                 _ => Ok(println!("{name} can no longer connect.")),
             }
         }
+        "import" => match args.get(1) {
+            Some(file) => import(&Store::open()?, file),
+            None => bail!("name a file with one JSON object per line: id, start, end, title, summary, project, category, source"),
+        },
         "status" => setup::status(),
         "login" => chatgpt::login().await,
         "logout" => chatgpt::logout().await,
@@ -61,6 +66,25 @@ async fn main() -> Result<()> {
         "help" | "--help" | "-h" => Ok(println!("{HELP}")),
         other => bail!("unknown command {other:?}\n\n{HELP}"),
     }
+}
+
+/// Adds entries from another program. Those already here stay as they are, so the same file can be read again.
+fn import(store: &Store, file: &str) -> Result<()> {
+    let mut known: HashSet<String> = store.between(i64::MIN, i64::MAX)?.into_iter().map(|e| e.id).collect();
+    let mut new = Vec::new();
+    for (i, line) in std::fs::read_to_string(file).context("could not read the file")?.lines().enumerate() {
+        let mut e: Entry = serde_json::from_str(line).with_context(|| format!("line {} is not an entry", i + 1))?;
+        if e.id.is_empty() || e.title.is_empty() || e.start <= 0 || e.end < e.start {
+            bail!("line {} needs an id, a title, and a start and end in seconds", i + 1);
+        }
+        if known.insert(e.id.clone()) {
+            e.title = redact::redact(&e.title);
+            e.summary = redact::redact(&e.summary);
+            new.push(e);
+        }
+    }
+    store.put(&[], &new)?;
+    Ok(println!("Added {} entries.", new.len()))
 }
 
 async fn run() -> Result<()> {

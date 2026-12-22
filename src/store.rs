@@ -11,6 +11,7 @@ pub fn now() -> i64 {
 
 /// One line on the timeline. `seq` grows with every change, so a phone only asks for what is newer.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct Entry {
     pub seq: i64,
     pub id: String,
@@ -20,7 +21,7 @@ pub struct Entry {
     pub summary: String,
     pub project: String,
     pub category: String,
-    /// "Screen", "Codex", "Claude" or "T3 Code".
+    /// "Screen", "Codex", "Claude", "T3 Code", or where imported entries came from.
     pub source: String,
     /// The entry was replaced or removed.
     pub gone: bool,
