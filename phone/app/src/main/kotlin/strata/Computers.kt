@@ -7,8 +7,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -70,7 +72,14 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
                 }, Modifier.padding(top = 2.dp)) { Quiet(it) }
                 if (!gone) host.trouble.forEach { Text(it, Modifier.padding(top = 2.dp), MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
-            Swap(gone) { if (it) TextButton({ gone = false }, Modifier.heightIn(min = 48.dp)) { Text("Undo") } else Hold("Hold to remove") { gone = true } }
+            val remove = "Hold to remove"
+            Swap(gone) {
+                if (it) Box(Modifier.heightIn(min = 48.dp)) {
+                    // Keeps the width of the other button, so that nothing beside it moves.
+                    Text(remove, Modifier.alpha(0f).clearAndSetSemantics {}.padding(horizontal = 18.dp), style = MaterialTheme.typography.labelLarge)
+                    TextButton({ gone = false }, Modifier.matchParentSize()) { Text("Undo") }
+                } else Hold(remove) { gone = true }
+            }
         }
     }
     Wide(if (hosts.isEmpty()) "Scan the code" else "Add a computer") { add(); shut() }
