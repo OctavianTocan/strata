@@ -33,6 +33,7 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
     val update by app.updates.state.collectAsState()
     val work = rememberCoroutineScope()
     var leaving by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { app.updates.check() }
     for (host in hosts) Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(host.name, style = MaterialTheme.typography.name)
