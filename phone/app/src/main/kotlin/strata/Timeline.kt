@@ -24,9 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -64,7 +66,7 @@ fun schedule(entries: List<Entry>, today: LocalDate): List<Line> = buildList {
         if (YearMonth.from(day) != month) add(Line.Month(YearMonth.from(day).also { month = it }))
         val rows = buildList {
             var idle = emptyList<Entry>()
-            fun rest() { if (idle.isNotEmpty()) add(Line.Idle(idle.last().run { host + id }, spent(idle))); idle = emptyList() }
+            fun rest() { if (idle.isNotEmpty()) add(Line.Idle(idle.last().key, spent(idle))); idle = emptyList() }
             for (entry in days[day].orEmpty()) if (entry.category == "Idle") idle += entry else { rest(); add(Line.Work(entry)) }
             rest()
             if (isEmpty()) add(Line.Nothing)
@@ -75,43 +77,29 @@ fun schedule(entries: List<Entry>, today: LocalDate): List<Line> = buildList {
 }
 
 /** The day that stands at a row, or the first one after it. */
-private fun List<Line>.dayAt(row: Int): LocalDate? {
+fun List<Line>.dayAt(row: Int): LocalDate? {
     val at = row.coerceIn(indices)
     return ((at downTo 0).takeIf { this[at] !is Line.Month }?.firstNotNullOfOrNull { this[it] as? Line.Day } ?: (at..lastIndex).firstNotNullOfOrNull { this[it] as? Line.Day })?.day
 }
 
 /** All days in one list, like the schedule of a calendar. */
 @Composable
-fun Timeline(lines: List<Line>, list: LazyListState, side: Dp, bottom: Dp, aim: Entry?, reached: () -> Unit, picking: Boolean, pick: () -> Unit, computers: () -> Unit) {
+fun Timeline(lines: List<Line>, list: LazyListState, side: Dp, bottom: Dp, open: Set<String>, turn: (String) -> Unit, trip: Trip) {
     val today = dayOf(clock())
-    val month by remember(lines) { derivedStateOf { YearMonth.from(lines.dayAt(list.firstVisibleItemIndex - 1) ?: LocalDate.now()) } }
-    var open by rememberSaveable { mutableStateOf(emptySet<String>()) }
-    val found = if (aim == null) -1 else lines.indexOfFirst { it is Line.Work && it.entry.host == aim.host && it.entry.id == aim.id }
-    val edge = with(LocalDensity.current) { 8.dp.roundToPx() }
-    LaunchedEffect(found) {
-        if (found < 0 || aim == null) return@LaunchedEffect
-        open = open + (aim.host + aim.id)
-        list.scrollToItem(found + 1, if (lines[found - 1] is Line.Day) 0 else -edge)
-        reached()
-    }
-    Page(month.name(), "${month.year}", side, list, computers, pick, picking) {
-        if (lines.size == 2 && lines[1] == Line.Nothing) return@Page Empty()
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side - 8.dp, end = side, bottom = bottom)) {
-            // Keeps the list at its start when a new entry arrives above.
-            item("start") { Spacer(Modifier.height(travel + 16.dp)) }
-            lines.forEachIndexed { i, line ->
-                val alone = lines.getOrNull(i - 1) is Line.Day && (i == lines.lastIndex || lines[i + 1] !is Line.Work && lines[i + 1] !is Line.Idle)
-                val place = Modifier.padding(start = 64.dp, bottom = 6.dp).heightIn(min = if (alone) 62.dp else 0.dp)
-                when (line) {
-                    is Line.Day -> stickyHeader(line.day.toEpochDay(), "day") { Date(line, line.day == today, list) }
-                    is Line.Month -> item(line.month.toString(), "month") { Month(line.month) }
-                    is Line.Work -> line.entry.run { host + id }.let { id ->
-                        item(id, "work") { Box(arriving().then(place)) { Work(line.entry, id in open) { open = if (id in open) open - id else open + id } } }
-                    }
-                    is Line.Idle -> item(line.id, "idle") { Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Idle(line.seconds) } }
-                    Line.Nothing -> item("nothing", "nothing") {
-                        Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Text("Nothing yet today.", Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge) }
-                    }
+    if (lines.size == 2 && lines[1] == Line.Nothing) return Empty()
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side - 8.dp, end = side, bottom = bottom)) {
+        // Keeps the list at its start when a new entry arrives above.
+        item("start") { Spacer(Modifier.height(travel + 16.dp)) }
+        lines.forEachIndexed { i, line ->
+            val alone = lines.getOrNull(i - 1) is Line.Day && (i == lines.lastIndex || lines[i + 1] !is Line.Work && lines[i + 1] !is Line.Idle)
+            val place = Modifier.padding(start = 64.dp, bottom = 6.dp).heightIn(min = if (alone) 62.dp else 0.dp)
+            when (line) {
+                is Line.Day -> stickyHeader(line.day.toEpochDay(), "day") { Date(line, line.day == today, list) }
+                is Line.Month -> item(line.month.toString(), "month") { Month(line.month) }
+                is Line.Work -> item(line.entry.key, "work") { Box(arriving().then(place)) { Work(line.entry, line.entry.key in open, trip) { turn(line.entry.key) } } }
+                is Line.Idle -> item(line.id, "idle") { Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Idle(line.seconds) } }
+                Line.Nothing -> item("nothing", "nothing") {
+                    Box(arriving().then(place), contentAlignment = Alignment.CenterStart) { Text("Nothing yet today.", Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge) }
                 }
             }
         }
@@ -146,16 +134,17 @@ private fun Date(line: Line.Day, today: Boolean, list: LazyListState) {
 
 /** One entry. A conversation with an AI looks like a speech bubble and names the AI. */
 @Composable
-private fun Work(entry: Entry, open: Boolean, turn: () -> Unit) {
+private fun Work(entry: Entry, open: Boolean, trip: Trip, turn: () -> Unit) {
     val tint = kind(entry.category).tint
     val ais = ais(entry)
     val talk = ais.isNotEmpty()
     val type = MaterialTheme.typography
     val f by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "open")
     val round = lerp(if (talk) 24.dp else 16.dp, 28.dp, f)
+    val shape = RoundedCornerShape(round, round, round, if (talk) lerp(4.dp, 6.dp, f) else round)
     CompositionLocalProvider(LocalContentColor provides tint.on) {
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(round, round, round, if (talk) lerp(4.dp, 6.dp, f) else round)).background(tint.back)
+            trip(entry.key, shape).fillMaxWidth().clip(shape).background(tint.back)
                 .clickable(onClickLabel = if (open) "Show less" else "Show more", onClick = turn)
                 .padding(lerp(16.dp, 20.dp, f), lerp(if (talk) 13.dp else 12.dp, 18.dp, f), lerp(16.dp, 20.dp, f), lerp(if (talk) 13.dp else 12.dp, 20.dp, f)),
         ) {
@@ -195,7 +184,11 @@ fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
     var month by rememberSaveable { mutableStateOf(YearMonth.from(here)) }
     var open by remember { mutableStateOf(false) }
     val f by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "days") { if (!open) close() }
-    LaunchedEffect(Unit) { open = true }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(Unit) {
+        open = true
+        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+    }
     BackHandler { open = false }
     val extra = MaterialTheme.extra
     val colors = MaterialTheme.colorScheme
@@ -226,6 +219,7 @@ fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
                             Box(Modifier.size(44.dp).pressable(
                                 22.dp, 14.dp, if (day == here) colors.primary else Color.Transparent, if (day == here) extra.deep else colors.surfaceContainerHighest, on = row != null,
                             ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 work.launch { list.scrollToItem(if (day == rows.keys.max()) 0 else row!! + 1) }
                                 open = false
                             }.semantics { contentDescription = day.title(); selected = day == here }, Alignment.Center) {

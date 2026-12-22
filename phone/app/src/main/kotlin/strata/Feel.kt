@@ -68,13 +68,13 @@ fun <T> Grow(now: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it }, c
     ) { content(it) }
 }
 
-/** A tap on a filled shape. While the finger is down its corners tighten and it turns [deep], and the same shows where the keyboard is. */
+/** A tap on a filled shape. While the finger is down its corners tighten and it turns [deep]. The same shows where the keyboard is, and while it is [held]. */
 @Composable
-fun Modifier.pressable(round: Dp, tight: Dp, fill: Color, deep: Color, rim: Boolean = false, on: Boolean = true, label: String? = null, act: () -> Unit): Modifier {
+fun Modifier.pressable(round: Dp, tight: Dp, fill: Color, deep: Color, rim: Boolean = false, on: Boolean = true, held: Boolean = false, label: String? = null, act: () -> Unit): Modifier {
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val focused by touch.collectIsFocusedAsState()
-    val down = pressed || focused
+    val down = pressed || focused || held
     val motion = MaterialTheme.motionScheme
     val corner by animateDpAsState(if (down && ValueAnimator.areAnimatorsEnabled()) tight else round, motion.fastSpatialSpec(), "corner")
     val back by animateColorAsState(if (down) deep else fill, motion.fastEffectsSpec(), "fill")

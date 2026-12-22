@@ -1,6 +1,9 @@
 package strata
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,9 +15,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -23,14 +31,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toOffset
+import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.concurrent.thread
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** A sheet of glass over the open screen. Always slides away, also when a button inside closes it. */
 @Composable
@@ -40,19 +54,20 @@ fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScop
     val extra = MaterialTheme.extra
     val haptics = LocalHapticFeedback.current
     val shut: () -> Unit = { work.launch { sheet.hide(); close() } }
-    LaunchedEffect(sheet) { sheet.show() }
-    LaunchedEffect(sheet) {
-        // One click when it lands. Then one tick each time a finger passes the point from which it closes or stays.
-        var landed = false
-        snapshotFlow { if (sheet.isAnimationRunning) null else sheet.targetValue }.filterNotNull().distinctUntilChanged().dropWhile { it == SheetValue.Hidden }.collect {
-            haptics.performHapticFeedback(if (landed) HapticFeedbackType.GestureThresholdActivate else HapticFeedbackType.ContextClick)
-            landed = true
-        }
-    }
     val under = LocalUnder.current
     val full = LocalWindowInfo.current.containerSize.height.toFloat()
     var high by remember { mutableIntStateOf(0) }
     val up = remember(full) { { ((full - runCatching { sheet.requireOffset() }.getOrDefault(full)) / high.coerceAtLeast(1)).coerceIn(0f, 1f) } }
+    LaunchedEffect(sheet) { sheet.show() }
+    LaunchedEffect(sheet) {
+        // One click when it lands. Then one tick each time a finger passes the point from which it closes or stays,
+        // and nothing when it is already gone: then a button or the back key closed it.
+        var landed = false
+        snapshotFlow { if (sheet.isAnimationRunning) null else sheet.targetValue }.filterNotNull().distinctUntilChanged().dropWhile { it == SheetValue.Hidden }.collect {
+            if (up() > 0f) haptics.performHapticFeedback(if (landed) HapticFeedbackType.GestureThresholdActivate else HapticFeedbackType.ContextClick)
+            landed = true
+        }
+    }
     DisposableEffect(under, up) {
         under.drawers += up
         onDispose { under.drawers -= up }
@@ -144,18 +159,22 @@ private data class Talk(val title: String, val text: String, val button: String?
 
 /** Connects to a computer for the first time. A code from a link needs a yes first, because any website can open one. */
 @Composable
-fun Pair(app: App, code: Code, agreed: Boolean, scan: () -> Unit, close: () -> Unit) {
+fun Pair(app: App, code: Code, agreed: Boolean, scan: () -> Unit, added: (Offset) -> Unit, close: () -> Unit) {
     val name = code.host.name
     val connecting = Talk("Connecting to $name", "Keep Strata open for a moment.", null)
     val old = "Scan again"
     var talk by remember { mutableStateOf(if (agreed) connecting else Talk("Connect to $name?", "What this computer records will show up on this phone.", "Connect")) }
     Drawer(close, 14.dp, 16.dp) { shut ->
         val haptics = LocalHapticFeedback.current
+        var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        var gone by remember { mutableStateOf(false) }
         LaunchedEffect(talk.button) {
             if (talk.button != null) return@LaunchedEffect
             try {
                 app.link.pair(code)
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                place?.takeIf { it.isAttached }?.let { added(it.middle()) }
+                gone = true
                 shut()
                 return@LaunchedEffect
             } catch (e: CancellationException) {
@@ -167,17 +186,46 @@ fun Pair(app: App, code: Code, agreed: Boolean, scan: () -> Unit, close: () -> U
             }
             haptics.performHapticFeedback(HapticFeedbackType.Reject)
         }
-        val colors = MaterialTheme.colorScheme
-        Box(Modifier.align(Alignment.CenterHorizontally).size(64.dp).background(colors.primaryContainer, RoundedCornerShape(22.dp)), Alignment.Center) {
-            Symbol(R.drawable.ic_laptop_mac, size = 28.dp, tint = colors.onPrimaryContainer)
-        }
-        Swap(talk, Modifier.fillMaxWidth().padding(bottom = 4.dp), Alignment.TopCenter) {
+        Laptop(Modifier.align(Alignment.CenterHorizontally).onGloballyPositioned { place = it }.graphicsLayer { alpha = if (gone) 0f else 1f })
+        Swap(talk.title to talk.text, Modifier.fillMaxWidth(), Alignment.TopCenter) { (title, text) ->
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                Text(it.title, Modifier.fillMaxWidth().semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmallEmphasized)
-                Text(it.text, Modifier.fillMaxWidth().padding(bottom = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, minLines = 2, style = MaterialTheme.typography.bodyLarge)
-                if (it.button == null) Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), Alignment.Center) { LinearWavyProgressIndicator(Modifier.fillMaxWidth()) }
-                else Wide(it.button) { if (it.button == old) { scan(); shut() } else talk = connecting }
+                Text(title, Modifier.fillMaxWidth().semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmallEmphasized)
+                Text(text, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, minLines = 2, style = MaterialTheme.typography.bodyLarge)
             }
         }
+        Wide(talk.button, Modifier.padding(bottom = 4.dp)) { if (talk.button == old) { scan(); shut() } else talk = connecting }
     }
+}
+
+@Composable
+private fun Laptop(modifier: Modifier) = Box(modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(22.dp)), Alignment.Center) {
+    Symbol(R.drawable.ic_laptop_mac, size = 28.dp, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+}
+
+private fun LayoutCoordinates.middle() = localToRoot(size.center.toOffset())
+
+/** A computer that was just added flies in an arc from the drawer, [from] where it stood, to the [button] that shows all computers. */
+@Composable
+fun Arrival(from: Offset, button: () -> LayoutCoordinates?, landed: () -> Unit) {
+    val way = remember { Animatable(0f) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(Unit) {
+        // The button is not there yet when this is the first computer.
+        snapshotFlow { button()?.isAttached }.first { it == true }
+        way.animateTo(1f, tween(640, easing = CubicBezierEasing(0.5f, 0f, 0.2f, 1f)))
+        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+        landed()
+    }
+    Laptop(Modifier.graphicsLayer {
+        val t = way.value
+        val to = button()?.takeIf { it.isAttached }?.middle() ?: from
+        val first = lerp(from, Offset(from.x, to.y), t)
+        val at = lerp(first, lerp(Offset(from.x, to.y), to, t), t)
+        translationX = at.x - size.width / 2
+        translationY = at.y - size.height / 2
+        rotationZ = 18f * sin(PI.toFloat() * t)
+        scaleX = lerp(1f, 44f / 64f, t)
+        scaleY = scaleX
+        alpha = ((1f - t) / 0.12f).coerceAtMost(1f)
+    })
 }
