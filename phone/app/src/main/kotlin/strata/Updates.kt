@@ -10,6 +10,7 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -23,7 +24,7 @@ sealed interface Update {
     /** [checked] is null until the server has answered once. */
     data class Current(val checked: Long?) : Update
     data class Ready(val name: String) : Update
-    data object Installing : Update
+    data class Installing(val name: String) : Update
     data class Failed(val why: String) : Update
 }
 
@@ -77,7 +78,8 @@ class Updates(private val context: Context) {
     }
 
     suspend fun install() = withContext(Dispatchers.IO) {
-        state.value = Update.Installing
+        val ready = state.value as? Update.Ready ?: return@withContext
+        state.value = Update.Installing(ready.name)
         try {
             val installer = context.packageManager.packageInstaller
             installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
@@ -108,7 +110,7 @@ class Installed : BroadcastReceiver() {
                 context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
-            PackageInstaller.STATUS_FAILURE_ABORTED -> app.updates.state.value = Update.Current(null)
+            PackageInstaller.STATUS_FAILURE_ABORTED -> app.updates.state.update { if (it is Update.Installing) Update.Ready(it.name) else it }
             else -> {
                 Log.w("strata", "install: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
                 app.updates.state.value = Update.Failed("Android did not accept the update.")
