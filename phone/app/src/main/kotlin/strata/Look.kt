@@ -1,12 +1,14 @@
 package strata
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -18,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight.Companion.Normal
 import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -106,6 +109,7 @@ fun Look(content: @Composable () -> Unit) {
         CompositionLocalProvider(
             LocalExtra provides if (night) darkExtra else lightExtra,
             LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+            LocalIndication provides Press,
             LocalRippleConfiguration provides RippleConfiguration(rippleAlpha = RippleAlpha(0.16f, 0.10f, 0.08f, 0.12f)),
             content = content,
         )
@@ -229,4 +233,11 @@ fun duration(seconds: Long): String {
 fun spent(entries: List<Entry>): Long {
     var until = 0L
     return entries.sortedBy { it.start }.sumOf { e -> (e.end - maxOf(e.start, until)).coerceAtLeast(0).also { until = maxOf(until, e.end) } }
+}
+
+/** Text in a place that can't grow gets 1.3 times as large at most. */
+@Composable
+fun Snug(content: @Composable () -> Unit) {
+    val now = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(now.density, now.fontScale.coerceAtMost(1.3f)), content)
 }

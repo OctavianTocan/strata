@@ -3,16 +3,22 @@ package strata
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,16 +35,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -57,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -67,10 +73,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private enum class Screen { Invite, App }
 
@@ -79,13 +87,14 @@ private class Known(val hosts: List<Host>, val recent: List<Entry>, val week: Li
 
 @Composable
 fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = Look {
-    var timeline by rememberSaveable { mutableStateOf(false) }
     var computers by rememberSaveable { mutableStateOf(false) }
     var days by rememberSaveable { mutableStateOf(false) }
     var scan by rememberSaveable { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<Code?>(null) }
-    // The entry that was opened from Home, and the entries that show everything.
-    var aim by rememberSaveable { mutableStateOf<String?>(null) }
+    // The entry that travels from Home to the timeline right now, whether it has left, how far it is, and the entries that show everything.
+    var aim by remember { mutableStateOf<String?>(null) }
+    var left by remember { mutableStateOf(false) }
+    val gone = remember { Animatable(0f) }
     var open by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var added by remember { mutableStateOf<Offset?>(null) }
     var button by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -97,16 +106,28 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
         known.hosts.isEmpty() -> Screen.Invite
         else -> Screen.App
     }
-    val reading = with(LocalDensity.current) { 8.dp.toPx() }.let { remember { Reading(it) } }
-    BackHandler(screen == Screen.App && timeline) { timeline = false; reading.on = false }
+    // Home and the timeline lie side by side.
+    val pages = rememberPagerState { 2 }
+    // While an entry travels, the pages lie over each other and fade. The pager follows once the entry is there.
+    val over by remember { derivedStateOf { left || aim != null } }
+    /** How far the app is from Home to the timeline, whichever way it goes there. */
+    fun along() = if (over) gone.value else pages.place
+    val timeline by remember { derivedStateOf { left || pages.currentPage == 1 } }
+    val work = rememberCoroutineScope()
+    Ticks { timeline }
 
     val home = rememberLazyListState()
     val schedule = rememberLazyListState()
+    fun go(page: Int) = work.launch {
+        snapshotFlow { over }.first { !it }
+        if (page != pages.targetPage) pages.glide(page) else (if (page == 0) home else schedule).rise()
+    }
+    BackHandler(screen == Screen.App && timeline) { go(0) }
     // Lines stay short enough to read on a wide screen.
     val side = with(LocalDensity.current) { ((LocalWindowInfo.current.containerSize.width.toDp() - 640.dp) / 2).coerceAtLeast(16.dp) }
     val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val layer = rememberGraphicsLayer()
-    val under = remember { Under(layer) { listOf(home, schedule).sumOf { it.firstVisibleItemIndex + it.firstVisibleItemScrollOffset } } }
+    val under = remember { Under(layer) { listOf(home, schedule).map { it.firstVisibleItemIndex to it.firstVisibleItemScrollOffset } to pages.place + gone.value } }
     CompositionLocalProvider(LocalUnder provides under) {
         val covered = computers || days || scan || scanned != null || offered != null
         val scrim = MaterialTheme.extra.scrim
@@ -118,7 +139,7 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
             scaleY = scaleX
             clip = up > 0f
             shape = RoundedCornerShape(31.dp * up)
-        }.nestedScroll(reading).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+        }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             Box(Modifier.fillMaxSize().recorded(under).background(back)) {
                 if (screen != null) LaunchedEffect(Unit) { ready() }
                 if (screen != null) Crossfade(screen, Modifier.fillMaxSize(), swift(), "screen") {
@@ -126,31 +147,50 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
                     if (it != Screen.App || known == null || lines == null) return@Crossfade
                     val bottom = below + 60.dp + 28.dp
                     val month by remember(lines) { derivedStateOf { YearMonth.from(lines.dayAt(schedule.firstVisibleItemIndex - 1) ?: LocalDate.now()) } }
-                    val there by animateFloatAsState(if (timeline) 1f else 0f, swift(), label = "there")
                     val motion = MaterialTheme.motionScheme
                     val edge = with(LocalDensity.current) { 8.dp.roundToPx() }
                     // Both screens share one header and one panel, so only what differs between them changes.
                     Page(
-                        if (timeline) month.name() else today.weekday(), if (timeline) "${month.year}" else today.dated(), side, { far -> lerp(home.fold(far), schedule.fold(far), there) },
+                        if (timeline) month.name() else today.weekday(), if (timeline) "${month.year}" else today.dated(), side, { far -> lerp(home.fold(far), schedule.fold(far), along()) },
                         if (timeline) ({ days = true }) else null, days, { Round(R.drawable.ic_devices, "Computers", Modifier.onGloballyPositioned { button = it }, computers || added != null) { computers = true } },
                     ) {
                         SharedTransitionLayout {
-                            AnimatedContent(timeline, Modifier.fillMaxSize(), { fadeIn(swift()) togetherWith fadeOut(swift()) }, label = "page") { there ->
-                                // An entry travels between its place on Home and its place on the timeline.
-                                val trip: Trip = { id, shape ->
+                            // An entry travels between its place on Home and its place on the timeline.
+                            @Composable
+                            fun trip(here: Boolean, away: EnterExitState): Trip = { id, shape ->
+                                if (id != aim) Modifier else {
+                                    val stay = updateTransition(if (here) EnterExitState.Visible else away, "trip")
                                     Modifier.sharedBounds(
-                                        rememberSharedContentState(id), this@AnimatedContent, fadeIn(swift()), fadeOut(swift()), { _, _ -> motion.defaultSpatialSpec() },
+                                        rememberSharedContentState(id), remember(stay) { object : AnimatedVisibilityScope { override val transition = stay } }, fadeIn(swift()), fadeOut(swift()), { _, _ -> motion.defaultSpatialSpec() },
                                         SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopStart), clipInOverlayDuringTransition = OverlayClip(shape),
                                     )
                                 }
-                                if (there) Timeline(lines, schedule, side, bottom, open, { open = if (it in open) open - it else open + it }) { id, shape -> if (id == aim) trip(id, shape) else Modifier }
-                                else Home(app, known, today, home, side, bottom, trip, { computers = true }) { entry ->
-                                    val row = lines.indexOfFirst { it is Line.Work && it.entry.key == entry.key }
-                                    if (row > 0) schedule.requestScrollToItem(row + 1, if (lines[row - 1] is Line.Day) 0 else -edge)
-                                    aim = entry.key
-                                    open += entry.key
-                                    reading.on = false
-                                    timeline = true
+                            }
+                            fun show(entry: Entry) {
+                                if (over) return
+                                val row = lines.indexOfFirst { it is Line.Work && it.entry.key == entry.key }
+                                if (row > 0) schedule.requestScrollToItem(row + 1, if (lines[row - 1] is Line.Day) 0 else -edge)
+                                aim = entry.key
+                                open += entry.key
+                                work.launch {
+                                    // Both places must be known before the entry leaves the first.
+                                    gone.snapTo(0f)
+                                    repeat(2) { withFrameNanos { } }
+                                    left = true
+                                    gone.animateTo(1f, swift())
+                                    snapshotFlow { isTransitionActive }.first { !it }
+                                    aim = null
+                                    pages.requestScrollToPage(1)
+                                    snapshotFlow { pages.currentPage }.first { it == 1 }
+                                    left = false
+                                }
+                            }
+                            HorizontalPager(pages, Modifier.fillMaxSize(), pageSpacing = GAP, beyondViewportPageCount = 1, flingBehavior = pages.fling()) { page ->
+                                Box(Modifier.offset { IntOffset(if (over) ((pages.place - page) * (pages.layoutInfo.pageSize + GAP.toPx())).roundToInt() else 0, 0) }.fillMaxSize().graphicsLayer {
+                                    if (over) alpha = if (page == 0) 1f - gone.value else gone.value
+                                }.then(if ((page == 1) == timeline) Modifier else Modifier.clearAndSetSemantics {})) {
+                                    if (page == 1) Timeline(lines, schedule, side, bottom, open, { open = if (it in open) open - it else open + it }, trip(timeline, EnterExitState.PreEnter))
+                                    else Home(app, known, today, home, side, bottom, trip(!timeline, EnterExitState.PostExit), { computers = true }) { show(it) }
                                 }
                             }
                         }
@@ -161,24 +201,7 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
             val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
             val panel = MaterialTheme.extra.panel
             if (known != null && screen != Screen.Invite) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(buttons * 1.5f).background(Brush.verticalGradient(0f to panel.copy(alpha = 0f), 0.4f to panel.copy(alpha = 0.9f), 1f to panel)))
-            if (screen == Screen.App) {
-                val work = rememberCoroutineScope()
-                val list = if (timeline) schedule else home
-                val small by remember(list) { derivedStateOf { reading.on && list.firstVisibleItemIndex > 0 } }
-                fun go(there: Boolean) {
-                    reading.on = false
-                    if (timeline == there) work.launch { list.rise() }
-                    else {
-                        // Without this the entry from last time would travel along.
-                        if (there) aim = null
-                        timeline = there
-                    }
-                }
-                Dock(small, Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) { size ->
-                    Tab(!timeline, small, size, home, "Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled) { go(false) }
-                    Tab(timeline, small, size, schedule, "Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled) { go(true) }
-                }
-            }
+            if (screen == Screen.App) Dock(if (timeline) 1 else 0, ::along, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = below + 4.dp)) { go(it) }
         }
         if (computers) Computers(app, known?.hosts.orEmpty(), { scan = true }) { computers = false }
         if (days && lines != null) Days(lines, schedule, side) { days = false }
@@ -237,14 +260,14 @@ fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: 
 @Composable
 fun Badge(tint: Tint, shape: Shape = RoundedCornerShape(14.dp), content: @Composable () -> Unit) = Box(Modifier.size(42.dp).background(tint.back, shape), Alignment.Center) { content() }
 
-/** What stands in front of an entry: the icon of its category, or for a conversation the logo of the AI on a speech bubble. */
+/** What stands in front of an entry: the icon of its category, or for a conversation the logo of the AI. */
 @Composable
 private fun Mark(entry: Entry) {
     val kind = kind(entry.category)
     val ais = ais(entry)
-    if (ais.isEmpty()) Badge(kind.tint) { Symbol(kind.icon, size = 20.dp, tint = kind.tint.on) }
-    else Badge(kind.tint, RoundedCornerShape(14.dp, 14.dp, 14.dp, 4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { ais.take(2).forEach { Symbol(it.logo, it.name, size = if (ais.size == 1) 20.dp else 15.dp, tint = it.color) } }
+    Badge(kind.tint) {
+        if (ais.isEmpty()) Symbol(kind.icon, size = 20.dp, tint = kind.tint.on)
+        else Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { ais.take(2).forEach { Symbol(it.logo, it.name, size = if (ais.size == 1) 20.dp else 15.dp, tint = it.color) } }
     }
 }
 
@@ -254,7 +277,7 @@ fun part(i: Int, count: Int, round: Dp): RoundedCornerShape {
     return RoundedCornerShape(top, top, bottom, bottom)
 }
 
-/** One row in a group of [count], as Material draws it. It comes loose from the others while the finger is on it. */
+/** One row in a group of [count], as Material draws it. It comes loose from the others and darkens while the finger is on it. */
 @Composable
 fun Bar(
     i: Int, count: Int, round: Dp = 24.dp, color: Color = MaterialTheme.colorScheme.surfaceContainer, act: (() -> Unit)? = null, says: String? = null,
@@ -264,9 +287,13 @@ fun Bar(
     val loose = if (ValueAnimator.areAnimatorsEnabled()) RoundedCornerShape(20.dp) else shape
     val shapes = ListItemDefaults.shapes(shape, shape, loose, loose, shape, shape)
     val space = PaddingValues(start = 14.dp, top = 13.dp, end = 16.dp, bottom = 13.dp)
-    val colors = ListItemDefaults.segmentedColors(containerColor = color, disabledContainerColor = color)
+    val touch = remember { MutableInteractionSource() }
+    val back by animateColorAsState(if (touch.touched()) MaterialTheme.colorScheme.surfaceContainerHighest else color, MaterialTheme.motionScheme.fastEffectsSpec(), "row")
+    val colors = ListItemDefaults.segmentedColors(containerColor = back, disabledContainerColor = color)
     if (act == null) SegmentedListItem(shapes, Modifier, true, lead, trail, null, more, Alignment.CenterVertically, colors, contentPadding = space, content = content)
-    else SegmentedListItem(act, shapes, Modifier.semantics { if (says != null) onClick(says, null) }, true, lead, trail, null, more, Alignment.CenterVertically, null, null, colors, contentPadding = space, content = content)
+    else CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        SegmentedListItem(act, shapes, Modifier.semantics { if (says != null) onClick(says, null) }, true, lead, trail, null, more, Alignment.CenterVertically, null, null, colors, interactionSource = touch, contentPadding = space, content = content)
+    }
 }
 
 /** How far a page scrolls until its header is small. */
@@ -354,50 +381,43 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
     }
 }
 private const val SMALL = 22f / 32f
+/** Between two pages, which shows only while they pass by. */
+private val GAP = 16.dp
 private operator fun <T> List<T>.component6() = this[5]
 
 /** Lets an entry with this key and shape travel to the other screen, where the same key stands. */
 typealias Trip = @Composable (String, Shape) -> Modifier
 
-/** Whether the person reads on: from when they scroll further into a list until they scroll back. */
-private class Reading(private val far: Float) : NestedScrollConnection {
-    var on by mutableStateOf(false)
-    private var run = 0f
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        run = if (consumed.y * run < 0) consumed.y else run + consumed.y
-        if (abs(run) > far) on = run < 0
-        return Offset.Zero
+/** Leads through the app. One pill lies below the names and goes with the pages, also while a finger moves them. */
+@Composable
+private fun Dock(open: Int, along: () -> Float, modifier: Modifier, go: (Int) -> Unit) {
+    val pill = MaterialTheme.colorScheme.primaryContainer
+    Box(modifier.glass(RoundedCornerShape(30.dp), MaterialTheme.extra.dock, 12.dp, Shadow(18.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 6.dp)), depth = 12.dp).padding(6.dp)) {
+        Row(Modifier.width(IntrinsicSize.Max).selectableGroup().drawBehind {
+            val wide = size.width / 2
+            drawRoundRect(pill, Offset(wide * along(), 0f), Size(wide, size.height), CornerRadius(size.height / 2))
+        }) {
+            Tab(0, open, along, "Home", R.drawable.ic_home, R.drawable.ic_home_filled, go)
+            Tab(1, open, along, "Timeline", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, go)
+        }
     }
 }
 
-/** Leads through the app. It is [small] while the person reads on. */
+/** Leads to a [page]. Once that is open, it leads back to its start. */
 @Composable
-private fun Dock(small: Boolean, modifier: Modifier, tabs: @Composable (Dp) -> Unit) {
-    val f by animateFloatAsState(if (small) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "dock")
-    Row(
-        modifier.glass(RoundedCornerShape(30.dp), MaterialTheme.extra.dock, 12.dp, Shadow(18.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 6.dp)), depth = 12.dp).padding(lerp(6.dp, 4.dp, f)),
-        Arrangement.spacedBy(lerp(4.dp, 2.dp, f)),
-    ) { tabs(lerp(48.dp, 44.dp, f)) }
-}
-
-/** Leads to a screen. Once that is open and has been scrolled, it leads [back] to its start. */
-@Composable
-private fun Tab(active: Boolean, small: Boolean, size: Dp, list: LazyListState, name: String, back: String, icon: Int, filled: Int, go: () -> Unit) {
-    val away by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 1 } }
+private fun RowScope.Tab(page: Int, open: Int, along: () -> Float, name: String, icon: Int, filled: Int, go: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val fill by animateColorAsState(if (active) colors.primaryContainer else colors.primaryContainer.copy(alpha = 0f), swift(), label = "tab")
-    val motion = MaterialTheme.motionScheme
-    AnimatedContent(
-        if (!active) null else if (small) "" else if (away) back else name,
-        Modifier.height(size).clip(CircleShape).background(fill).selectable(active, role = Role.Tab, onClick = go),
-        { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) using SizeTransform(clip = false) { _, _ -> motion.fastSpatialSpec() } },
-        Alignment.Center, "tab",
-    ) { label ->
-        if (label.isNullOrEmpty()) Box(Modifier.size(size), Alignment.Center) { Symbol(if (label == null) icon else filled, name, size = 22.dp, tint = if (label == null) colors.onSurface else colors.onPrimaryContainer) }
-        else Row(Modifier.fillMaxHeight().padding(start = 12.dp, end = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Symbol(if (label == back) R.drawable.ic_arrow_upward else filled, size = 20.dp, tint = colors.onPrimaryContainer)
-            Text(label, color = colors.onPrimaryContainer, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLargeEmphasized)
+    val near = 1f - abs(along() - page).coerceAtMost(1f)
+    val ink = lerp(colors.onSurfaceVariant, colors.onPrimaryContainer, near)
+    Row(
+        Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(open == page, role = Role.Tab) { go(page) }.padding(start = 16.dp, end = 20.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        Box {
+            Symbol(icon, size = 22.dp, tint = ink)
+            Symbol(filled, size = 22.dp, tint = ink, modifier = Modifier.graphicsLayer { alpha = near })
         }
+        Snug { Text(name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLargeEmphasized) }
     }
 }
 
@@ -594,7 +614,7 @@ fun Update.title() = when (phase) {
 private fun Update.text() = when (phase) {
     Phase.Ready -> "It takes a few seconds and keeps everything."
     Phase.Asking -> "Android asks once before Strata may update itself."
-    Phase.Installing -> "Strata restarts when it is done."
+    Phase.Installing -> "Strata closes when it is done. Open it again then."
     Phase.Failed -> "The current version keeps working."
 }
 

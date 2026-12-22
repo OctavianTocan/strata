@@ -5,18 +5,21 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -31,6 +34,7 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -40,6 +44,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -48,15 +56,87 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 
 /** Starts fast and settles softly. Everything that moves here answers the person, so it is short and they can always act before it ends. */
-fun <T> swift(millis: Int = 180) = tween<T>(millis, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+fun <T> swift(millis: Int = 250) = tween<T>(millis, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
 
-/** Fades from one thing to the next in the same place. */
+/** One thing makes room for the next in the same place. The first is nearly gone before the second comes, so two texts never lie over each other. */
 @Composable
 fun <T> Swap(now: T, modifier: Modifier = Modifier, align: Alignment = Alignment.TopStart, content: @Composable (T) -> Unit) = AnimatedContent(
-    now, modifier, { fadeIn(swift()) togetherWith fadeOut(swift()) using SizeTransform(clip = false) { _, _ -> swift() } }, align, "swap",
+    now, modifier, { fadeIn(tween(180, 70)) togetherWith fadeOut(tween(80)) using SizeTransform(clip = false) { _, _ -> swift() } }, align, "swap",
 ) { content(it) }
+
+/** Where the pages stand, so 0.5 is halfway from the first to the second. */
+val PagerState.place get() = currentPage + currentPageOffsetFraction
+
+/** Comes to rest without a bounce, and takes over the speed of the finger. */
+private val rest = spring(1f, 300f, 0.5f)
+
+/** Moves to a page as if a finger had pushed it there. */
+suspend fun PagerState.glide(page: Int) = animateScrollToPage(page, animationSpec = rest)
+
+/** A short pull is enough to turn the page. */
+@Composable
+fun PagerState.fling() = PagerDefaults.flingBehavior(this, snapAnimationSpec = rest, snapPositionalThreshold = 0.15f)
+
+/** A small tick each time something else is [here]. */
+@Composable
+fun Ticks(here: () -> Any) {
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(Unit) { snapshotFlow(here).drop(1).collect { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) } }
+}
+
+/** Tells when a finger or the keyboard comes onto something, and when it is gone again. */
+private fun InteractionSource.touches() = flow {
+    val on = mutableSetOf<Interaction>()
+    interactions.collect {
+        when (it) {
+            is PressInteraction.Press, is FocusInteraction.Focus -> on += it
+            is PressInteraction.Release -> on -= it.press
+            is PressInteraction.Cancel -> on -= it.press
+            is FocusInteraction.Unfocus -> on -= it.focus
+        }
+        emit(on.isNotEmpty())
+    }
+}
+
+/** Whether something is touched. A quick tap lasts long enough to be seen. */
+@Composable
+fun InteractionSource.touched(): Boolean {
+    var on by remember { mutableStateOf(false) }
+    LaunchedEffect(this) { touches().collect { if (!it) delay(100); on = it } }
+    return on
+}
+
+/** What a tap looks like wherever nothing else answers it: a quiet tint over the whole shape. It shows in full even when the finger is gone at once. */
+object Press : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = PressNode(interactionSource)
+    override fun hashCode() = 0
+    override fun equals(other: Any?) = other === this
+}
+
+private class PressNode(private val touch: InteractionSource) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+    private val ink = Animatable(0f)
+    override fun onAttach() {
+        coroutineScope.launch {
+            var going: Job? = null
+            touch.touches().collect {
+                val last = going
+                going = if (it) { last?.cancel(); launch { ink.animateTo(1f, tween(80)) } }
+                else launch { last?.join(); ink.animateTo(0f, swift()) }
+            }
+        }
+    }
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        if (ink.value > 0f) drawRect(currentValueOf(LocalContentColor), alpha = 0.1f * ink.value)
+    }
+}
 
 /** Springs from the size of one state of a thing to the size of the next, while the two fade over. */
 @Composable
@@ -72,9 +152,7 @@ fun <T> Grow(now: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it }, c
 @Composable
 fun Modifier.pressable(round: Dp, tight: Dp, fill: Color, deep: Color, rim: Boolean = false, on: Boolean = true, held: Boolean = false, label: String? = null, act: () -> Unit): Modifier {
     val touch = remember { MutableInteractionSource() }
-    val pressed by touch.collectIsPressedAsState()
-    val focused by touch.collectIsFocusedAsState()
-    val down = pressed || focused || held
+    val down = touch.touched() || held
     val motion = MaterialTheme.motionScheme
     val corner by animateDpAsState(if (down && ValueAnimator.areAnimatorsEnabled()) tight else round, motion.fastSpatialSpec(), "corner")
     val back by animateColorAsState(if (down) deep else fill, motion.fastEffectsSpec(), "fill")
@@ -94,7 +172,7 @@ fun Modifier.card(shape: Shape = RoundedCornerShape(20.dp)): Modifier {
 }
 
 /** The picture of the open screen. What floats above it shows it again, out of focus, whenever [moves] changes. */
-class Under(val layer: GraphicsLayer, val moves: () -> Int) {
+class Under(val layer: GraphicsLayer, val moves: () -> Any) {
     var page: LayoutCoordinates? = null
 
     /** How far each open drawer is up, from 0 to 1. */
