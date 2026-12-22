@@ -68,7 +68,8 @@ Answer only with JSON: {\"same\":false,\"title\":\"up to 8 words\",\"summary\":\
             }
             if pictures.first().is_some_and(|p| now() - p.time >= READ_AFTER) {
                 // A picture that turns ten minutes old while waiting is not worth waiting for.
-                let result = tokio::time::timeout(Duration::from_secs(25), read(&store, &pictures)).await;
+                let left = (OLDEST - (now() - pictures[0].time)).clamp(0, 25) as u64;
+                let result = tokio::time::timeout(Duration::from_secs(left), read(&store, &pictures)).await;
                 let result = result.unwrap_or_else(|_| Err(anyhow::anyhow!("ChatGPT took too long")));
                 if result.is_ok() {
                     pictures.clear();
