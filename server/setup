@@ -4,12 +4,15 @@
 #
 #   server/setup <web address of this server> [branch]
 #
-# Needs Java 21, git and an Android SDK in ~/Android/Sdk with its licences accepted. Ports 443 and 80 (TCP) and 7842 (UDP) must be open.
+# Needs a Java 21 development kit (on the path or in JAVA_HOME), git and an Android SDK in ~/Android/Sdk with its
+# licences accepted. Ports 443 and 80 (TCP) and 7842 (UDP) must be open.
 set -euo pipefail
 address=${1:?"usage: server/setup <web address> [branch]"}
 branch=${2:-main}
 origin=$(git -C "$(dirname "$0")" remote get-url origin | sed -E 's|^git@([^:]+):|https://\1/|')
 home=~/strata
+java=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
+[ -x "$java/bin/javac" ] || { echo "Install a Java 21 development kit first, or say where it is with JAVA_HOME." >&2; exit 1; }
 umask 077
 mkdir -p "$home"/{bin,store,signing} && mkdir -p -m 755 "$home/www/updates"
 
@@ -31,7 +34,7 @@ get https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_
 # Phones only accept updates signed with this key. Losing it means installing the app again on every phone.
 if [ ! -s "$home/signing/strata.jks" ]; then
   openssl rand -hex 24 > "$home/signing/password"
-  keytool -genkeypair -keystore "$home/signing/strata.jks" -storepass:file "$home/signing/password" \
+  "$java/bin/keytool" -genkeypair -keystore "$home/signing/strata.jks" -storepass:file "$home/signing/password" \
     -alias strata -keyalg RSA -keysize 4096 -validity 20000 -dname CN=Strata
 fi
 
@@ -108,7 +111,7 @@ Type=oneshot
 User=$USER
 Nice=10
 WorkingDirectory=$home/source
-Environment=ANDROID_HOME=$HOME/Android/Sdk UPDATES=https://$address/updates/
+Environment=JAVA_HOME=$java ANDROID_HOME=$HOME/Android/Sdk UPDATES=https://$address/updates/
 ExecStartPre=git fetch -q origin $branch
 ExecStartPre=git checkout -qf --detach FETCH_HEAD
 ExecStart=$home/source/server/build-phone

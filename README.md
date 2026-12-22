@@ -36,7 +36,7 @@ The server runs the relay and builds the phone app. Any Debian or Ubuntu machine
 server/setup <your server>
 ```
 
-It needs Java 21, git and an Android SDK in `~/Android/Sdk`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version.
+It needs a Java 21 development kit, git and an Android SDK in `~/Android/Sdk`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version.
 
 The word that computers use to reach the relay is in `~/strata/token`. Keep a copy of `~/strata/signing`: phones only accept updates signed with that key.
 
