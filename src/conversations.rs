@@ -1,0 +1,466 @@
+//! Turns conversations with coding agents into timeline entries.
+//!
+//! Every five minutes, files and threads that changed are looked through for new messages. Messages without a pause of
+//! 30 minutes between them form a stretch. Luna then splits each stretch into entries, one per goal, newest stretch first.
+use crate::{chatgpt::{self, Trouble}, config::{self, Config}, model, redact::redact, store::{Entry, Place, Store, Stretch, now}};
+use anyhow::{Context, Result};
+use chrono::{DateTime, Local, SecondsFormat};
+use regex::Regex;
+use rusqlite::{Connection, OpenFlags};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{BufRead, BufReader, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
+    time::{Duration, UNIX_EPOCH},
+};
+
+const PAUSE: i64 = 30 * 60;
+/// About 30,000 tokens. Longer stretches are read in several parts.
+const PART: usize = 120_000;
+
+const PROMPT: &str = "\
+You turn one stretch of a person's conversation with a coding agent into timeline entries about the person's work.
+Make a new entry only when the person moves to a different goal. Fixing, checking and discussing the same goal stay in one entry. Most stretches need one entry; long ones usually need two to five.
+Return an empty list when there is nothing worth remembering, such as a greeting, a test message or a lone command.
+Work through the text from the first line to the last. Every request the person made belongs to an entry, including the first one, and together the entries must cover the whole stretch.
+Messages are numbered. \"from\" is the number of an entry's first message and \"to\" the number of its last one.
+Answer only with JSON: {\"entries\":[{\"from\":1,\"to\":9,\"title\":\"up to 8 words\",\"summary\":\"one to three short sentences\",\"project\":\"\",\"category\":\"\"}]}";
+
+struct Message {
+    time: i64,
+    person: bool,
+    text: String,
+}
+
+pub async fn watch(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
+    if config.conversations.is_empty() {
+        std::future::pending::<()>().await;
+    }
+    loop {
+        let looked = {
+            let (store, config) = (store.clone(), config.clone());
+            tokio::task::spawn_blocking(move || look(&store, &config)).await?
+        };
+        model::report(&store, "conversations", &looked);
+        let next_look = now() + 300;
+        while now() < next_look {
+            let Some(stretch) = store.next_stretch()? else {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                continue;
+            };
+            store.tried(&stretch.key, now())?;
+            let result = read(&store, &config, stretch.clone()).await;
+            let wait = match result.as_ref().err().map(|e| e.downcast_ref::<Trouble>()) {
+                // Old history can wait, so it leaves room for everything else.
+                None if stretch.last < now() - 86400 => 5,
+                None => 0,
+                Some(Some(Trouble::Limit)) => 1800,
+                Some(Some(Trouble::Answer(_))) => {
+                    // Trying the same text again soon would only use up the plan.
+                    store.tried(&stretch.key, now() + 6 * 3600)?;
+                    5
+                }
+                Some(_) => 60,
+            };
+            model::report(&store, "reading conversations", &result);
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
+    }
+}
+
+// ---- Looking for new messages ----
+
+fn look(store: &Store, config: &Config) -> Result<()> {
+    let t3 = t3_database();
+    let in_t3 = t3.as_ref().map(t3_conversations).transpose()?.unwrap_or_default();
+    if config.reads("t3")
+        && let Some(db) = &t3
+    {
+        look_t3(store, config, db)?;
+    }
+    let mut files = Vec::new();
+    if config.reads("codex") {
+        for folder in ["sessions", "archived_sessions"] {
+            find_files(&config::home().join(".codex").join(folder), 3, &mut files);
+        }
+    }
+    if config.reads("claude") {
+        find_files(&config::home().join(".claude/projects"), 1, &mut files);
+    }
+    let imported = codex_imports();
+    for path in files {
+        let Ok(about) = path.metadata() else { continue };
+        let changed = about.modified()?.duration_since(UNIX_EPOCH)?.as_secs() as i64;
+        let place = store.place(&path.to_string_lossy())?;
+        if changed < config.conversations_since || (place.changed == changed && place.size == about.len() as i64) {
+            continue;
+        }
+        if let Err(e) = look_file(store, config, &path, place, changed, |id| in_t3.contains(id) || imported.contains(id)) {
+            eprintln!("cannot read {}: {e:#}", path.display());
+        }
+    }
+    Ok(())
+}
+
+fn find_files(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = item.path();
+        if path.is_dir() {
+            if depth > 0 {
+                find_files(&path, depth - 1, found);
+            }
+        } else if path.to_string_lossy().ends_with(".jsonl") || path.to_string_lossy().ends_with(".jsonl.zst") {
+            found.push(path);
+        }
+    }
+}
+
+/// Adds new messages of a place, given as where they are and when, to its stretches. A pause begins a new stretch.
+fn add(store: &Store, place: &mut Place, source: &str, conversation: &str, name: &str, messages: &[(i64, i64)]) -> Result<()> {
+    let mut current = store.stretch(&place.stretch)?;
+    for &(offset, time) in messages {
+        match &mut current {
+            Some(s) if time - s.last <= PAUSE => s.last = s.last.max(time),
+            _ => {
+                let new = Stretch {
+                    key: format!("{source}:{conversation}:{time}"), source: source.into(), conversation: conversation.into(),
+                    place: name.into(), offset, start: time, last: time, tail: time,
+                };
+                if let Some(ended) = current.replace(new) {
+                    store.saw_stretch(&ended)?;
+                }
+            }
+        }
+    }
+    if let Some(s) = current {
+        store.saw_stretch(&s)?;
+        place.last = s.last;
+        place.stretch = s.key;
+    }
+    Ok(())
+}
+
+fn look_file(store: &Store, config: &Config, path: &Path, mut place: Place, changed: i64, skip: impl Fn(&str) -> bool) -> Result<()> {
+    let name = path.to_string_lossy().into_owned();
+    let packed = name.ends_with(".zst");
+    let Some((source, id)) = whose(path)?.filter(|(_, id)| !skip(id)) else {
+        let size = path.metadata()?.len() as i64;
+        return store.set_place(&name, &Place { size, changed, ..place });
+    };
+    // Conversation files only grow at the end. Packed ones never change.
+    let from = if packed || path.metadata()?.len() < place.size as u64 { 0 } else { place.size };
+    if from == 0 {
+        place = Place::default();
+    }
+    let mut messages = Vec::new();
+    let end = lines(path, from, |offset, line| {
+        let found = message(source, line).filter(|m| m.time >= config.conversations_since);
+        messages.extend(found.map(|m| (offset, m.time)));
+        Ok(true)
+    })?;
+    add(store, &mut place, source, &id, &name, &messages)?;
+    place.size = if packed { path.metadata()?.len() as i64 } else { end };
+    place.changed = changed;
+    store.set_place(&name, &place)
+}
+
+/// Calls `each` with every whole line after `from`, and where it begins. Returns where the last whole line ends.
+fn lines(path: &Path, from: i64, mut each: impl FnMut(i64, &str) -> Result<bool>) -> Result<i64> {
+    let mut file = File::open(path)?;
+    let mut reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "zst") {
+        Box::new(BufReader::with_capacity(1 << 18, zstd::Decoder::new(file)?))
+    } else {
+        file.seek(SeekFrom::Start(from as u64))?;
+        Box::new(BufReader::with_capacity(1 << 18, file))
+    };
+    let (mut at, mut line) = (from, Vec::new());
+    loop {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line)?;
+        if n == 0 || line.last() != Some(&b'\n') {
+            return Ok(at);
+        }
+        if !each(at, &String::from_utf8_lossy(&line))? {
+            return Ok(at);
+        }
+        at += n as i64;
+    }
+}
+
+/// Which program a file belongs to, and the conversation's id. None when no person typed in it.
+fn whose(path: &Path) -> Result<Option<(&'static str, String)>> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !name.starts_with("rollout-") {
+        return Ok(Some(("Claude", name.trim_end_matches(".jsonl").to_string())));
+    }
+    let mut about = Value::Null;
+    lines(path, 0, |_, line| {
+        about = serde_json::from_str(line).unwrap_or_default();
+        Ok(false)
+    })?;
+    let about = &about["payload"];
+    let by_person = about["parent_thread_id"].is_null()
+        && about["source"]["subagent"].is_null()
+        && matches!(about["thread_source"].as_str(), None | Some("user"));
+    Ok(about["id"].as_str().filter(|_| by_person).map(|id| ("Codex", id.to_string())))
+}
+
+/// Chats that Codex copied from other programs carry the time of the copy, so they are left out.
+fn codex_imports() -> HashSet<String> {
+    let read = || serde_json::from_slice::<Value>(&fs::read(config::home().join(".codex/external_agent_session_imports.json")).ok()?).ok();
+    let imports = read().unwrap_or_default();
+    imports["records"].as_array().into_iter().flatten().filter_map(|r| r["imported_thread_id"].as_str().map(str::to_string)).collect()
+}
+
+// ---- T3 Code ----
+
+fn t3_database() -> Option<Connection> {
+    let path = config::home().join(".t3/userdata/statev2.sqlite");
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(Duration::from_secs(5)).ok()?;
+    Some(db)
+}
+
+/// Codex and Claude conversations that T3 Code runs. They are read from T3 Code, never twice.
+fn t3_conversations(db: &Connection) -> Result<HashSet<String>> {
+    let mut found = HashSet::new();
+    let mut query = db.prepare("select payload_json from orchestration_v2_projection_provider_threads").context("T3 Code keeps its data in a new way")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let thread: Value = serde_json::from_str(row.get_ref(0)?.as_str()?).unwrap_or_default();
+        found.extend(thread["nativeThreadRef"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(str::to_string)));
+    }
+    Ok(found)
+}
+
+fn iso(time: i64) -> String {
+    DateTime::from_timestamp(time, 0).unwrap_or_default().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn seconds(iso: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(iso).ok().map(|t| t.timestamp())
+}
+
+const T3_TYPED: &str = "from orchestration_v2_projection_messages m where m.thread_id = ?1 and m.created_at >= ?2 and m.streaming = 0
+  and (m.role = 'assistant' or (m.role = 'user' and json_extract(m.payload_json, '$.createdBy') = 'user')) order by m.created_at";
+
+fn look_t3(store: &Store, config: &Config, db: &Connection) -> Result<()> {
+    let sql = "select thread_id, updated_at from orchestration_v2_projection_threads
+        where updated_at >= ?1 and coalesce(json_extract(payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'";
+    let mut query = db.prepare(sql)?;
+    let threads: Vec<(String, String)> = query.query_map([iso(config.conversations_since)], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let mut messages = db.prepare(&format!("select m.created_at {T3_TYPED}"))?;
+    for (id, updated) in threads {
+        let name = format!("t3:{id}");
+        let mut place = store.place(&name)?;
+        let changed = seconds(&updated).unwrap_or(0);
+        if place.changed == changed {
+            continue;
+        }
+        let from = config.conversations_since.max(place.last);
+        let times: Vec<String> = messages.query_map([&id, &iso(from)], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let new: Vec<(i64, i64)> = times.iter().filter_map(|t| seconds(t)).filter(|t| *t > place.last).map(|t| (0, t)).collect();
+        add(store, &mut place, "T3 Code", &id, &name, &new)?;
+        place.changed = changed;
+        store.set_place(&name, &place)?;
+    }
+    Ok(())
+}
+
+// ---- Reading messages ----
+
+/// Text that programs put into a conversation, not the person.
+static INSERTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    ["system-reminder", "command-[a-z]+", "local-command[a-z-]*", "task-notification", "environment_context", "user_instructions", "INSTRUCTIONS"]
+        .iter()
+        .map(|tag| Regex::new(&format!(r"(?s)<{tag}\b[^>]*>.*?</{tag}>")).unwrap())
+        .collect()
+});
+
+fn clean(text: &str) -> String {
+    let text = INSERTED.iter().fold(text.to_string(), |t, r| r.replace_all(&t, "").into_owned());
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parts(content: &Value) -> String {
+    let texts = content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str());
+    content.as_str().map(str::to_string).unwrap_or_else(|| texts.collect::<Vec<_>>().join("\n"))
+}
+
+fn message(source: &str, line: &str) -> Option<Message> {
+    // Most lines are tool output, so look before parsing.
+    let wanted = match source {
+        "Claude" => line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\""),
+        _ => line.contains("\"UserMessage\"") || line.contains("\"AgentMessage\""),
+    };
+    if !wanted {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let (person, text) = if source == "Claude" {
+        if ["isSidechain", "isMeta", "isCompactSummary"].iter().any(|k| v[k] == true) {
+            return None;
+        }
+        (match v["type"].as_str()? { "user" => true, "assistant" => false, _ => return None }, parts(&v["message"]["content"]))
+    } else {
+        let item = &v["payload"]["item"];
+        let person = match item["type"].as_str()? { "UserMessage" => true, "AgentMessage" => false, _ => return None };
+        (person, item["text"].as_str().map(str::to_string).unwrap_or_else(|| parts(&item["content"])))
+    };
+    let text = clean(&text);
+    (!text.is_empty()).then_some(Message { time: seconds(v["timestamp"].as_str()?)?, person, text })
+}
+
+/// Messages of a stretch from its unfinished entry on, and the folder or project they are about.
+fn messages(s: &Stretch) -> Result<(String, Vec<Message>)> {
+    let (mut project, mut found) = (String::new(), Vec::new());
+    if s.source == "T3 Code" {
+        let db = t3_database().context("T3 Code's data cannot be opened")?;
+        let sql = "select p.title from orchestration_v2_projection_threads t join projection_projects p using (project_id) where t.thread_id = ?1";
+        project = db.query_row(sql, [&s.conversation], |r| r.get(0)).unwrap_or_default();
+        // Work in the home folder arrives under the user name, which says nothing.
+        if project.eq_ignore_ascii_case(&config::user()) {
+            project.clear();
+        }
+        let mut query = db.prepare(&format!("select m.created_at, m.role, json_extract(m.payload_json, '$.text') {T3_TYPED}"))?;
+        let mut rows = query.query([&s.conversation, &iso(s.tail)])?;
+        while let Some(r) = rows.next()? {
+            let time = seconds(&r.get::<_, String>(0)?).unwrap_or(0);
+            if time > s.last {
+                break;
+            }
+            let text = clean(&r.get::<_, Option<String>>(2)?.unwrap_or_default());
+            if !text.is_empty() {
+                found.push(Message { time, person: r.get::<_, String>(1)? == "user", text });
+            }
+        }
+        return Ok((project, found));
+    }
+    let folder = |v: &Value| {
+        let path = Path::new(v["cwd"].as_str()?);
+        (path != config::home()).then(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))?
+    };
+    let path = Path::new(&s.place);
+    if s.source == "Codex" {
+        lines(path, 0, |_, line| {
+            project = serde_json::from_str::<Value>(line).ok().and_then(|v| folder(&v["payload"])).unwrap_or_default();
+            Ok(false)
+        })?;
+    }
+    lines(path, s.offset, |_, line| {
+        let Some(m) = message(&s.source, line) else { return Ok(true) };
+        if m.time > s.last {
+            return Ok(false);
+        }
+        if project.is_empty() {
+            project = serde_json::from_str::<Value>(line).ok().and_then(|v| folder(&v)).unwrap_or_default();
+        }
+        if m.time >= s.tail {
+            found.push(m);
+        }
+        Ok(true)
+    })?;
+    Ok((project, found))
+}
+
+// ---- Splitting a stretch into entries ----
+
+async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
+    // T3 Code may have taken note of this conversation only after its file was found.
+    if s.source != "T3 Code" && t3_database().map(|db| t3_conversations(&db)).transpose()?.is_some_and(|ids| ids.contains(&s.conversation)) {
+        return store.finished(&s.key, i64::MAX, s.tail);
+    }
+    if !config.reads(if s.source == "T3 Code" { "t3" } else if s.source == "Codex" { "codex" } else { "claude" }) {
+        return store.finished(&s.key, i64::MAX, s.tail);
+    }
+    let found = {
+        let s = s.clone();
+        tokio::task::spawn_blocking(move || if s.source != "T3 Code" && !Path::new(&s.place).exists() { Ok(None) } else { messages(&s).map(Some) }).await??
+    };
+    // The file was moved or deleted. If it was moved, looking for files gives this stretch its new place.
+    let Some((project, mut all)) = found else { return store.tried(&s.key, now() + 6 * 3600) };
+
+    let (mut text, mut used) = (String::new(), 0);
+    for (i, m) in all.iter().enumerate() {
+        let limit = if m.person { 1500 } else { 500 };
+        let mut words: String = redact(&m.text).chars().take(limit).collect();
+        if words.len() < m.text.len() && words.chars().count() == limit {
+            words += " ...";
+        }
+        let when = DateTime::from_timestamp(m.time, 0).unwrap_or_default().with_timezone(&Local);
+        let line = format!("#{} [{}] {}: {words}\n", i + 1, when.format("%H:%M"), if m.person { "Person" } else { "Agent" });
+        if text.len() + line.len() > PART && i > 0 {
+            break;
+        }
+        text += &line;
+        used = i + 1;
+    }
+    let after = all.get(used).map(|m| m.time);
+    all.truncate(used);
+    let done = if after.is_some() { all.last().map_or(s.last, |m| m.time) } else { s.last };
+
+    if !all.iter().any(|m| m.person) {
+        return store.finished(&s.key, done, after.unwrap_or(s.tail));
+    }
+    let old = store.stretch_entries(&s.key, s.tail)?;
+    let entries = split(store, &project, &text, &all, &s).await?;
+    store.put(&old, &entries)?;
+    // The last entry may go on in the next part, unless it already fills this whole part.
+    let begins = entries.last().map(|e| e.start).unwrap_or(s.tail);
+    let tail = match after {
+        Some(next) if begins <= all[0].time => next,
+        _ => begins,
+    };
+    store.finished(&s.key, done, tail)?;
+    if after.is_some() {
+        store.tried(&s.key, 0)?;
+    }
+    Ok(())
+}
+
+async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &Stretch) -> Result<Vec<Entry>> {
+    let rules = format!("{PROMPT}\n{}\n{}", model::STYLE, model::names(store)?);
+    let text = if project.is_empty() { text.to_string() } else { format!("Folder of the conversation: {project}\n{text}") };
+    let mut ranges = Vec::new();
+    for _ in 0..2 {
+        let answer = chatgpt::ask(&rules, &text, &[]).await?;
+        let list = answer["entries"].as_array().ok_or_else(|| Trouble::Answer("no entries".into()))?;
+        ranges = list.iter().filter_map(|v| {
+            let number = |key: &str| v[key].as_u64().map(|n| (n as usize).clamp(1, all.len()) - 1);
+            let (from, to) = (number("from")?, number("to")?);
+            Some((from.min(to), from.max(to), model::entry(v, &s.source)?))
+        }).collect::<Vec<_>>();
+        ranges.sort_by_key(|r| r.0);
+        let covered = |i: usize| ranges.iter().any(|(from, to, _)| (*from..=*to).contains(&i));
+        if ranges.is_empty() || all.iter().enumerate().all(|(i, m)| !m.person || covered(i)) {
+            break;
+        }
+    }
+    // Whatever is still not covered joins the entry before it, or the first one.
+    if let Some(first) = ranges.first_mut() {
+        first.0 = 0;
+    }
+    for i in 0..ranges.len() {
+        let next = ranges.get(i + 1).map_or(all.len(), |r| r.0);
+        ranges[i].1 = ranges[i].1.max(next.saturating_sub(1));
+    }
+    let mut taken = HashMap::new();
+    Ok(ranges.into_iter().map(|(from, to, entry)| {
+        let start = all[from].time;
+        let same = taken.entry(start).and_modify(|n| *n += 1).or_insert(0);
+        Entry { id: format!("{}:{start}:{same}", s.key), start, end: all[to].time.max(start), ..entry }
+    }).collect())
+}
+
+/// Programs on this computer with conversations to read, for the questions during setup.
+pub fn available() -> Vec<(&'static str, &'static str)> {
+    let home = config::home();
+    [("codex", "Codex", ".codex/sessions"), ("claude", "Claude Code", ".claude/projects"), ("t3", "T3 Code", ".t3/userdata/statev2.sqlite")]
+        .into_iter()
+        .filter(|(_, _, path)| home.join(path).exists())
+        .map(|(id, name, _)| (id, name))
+        .collect()
+}

@@ -1,0 +1,131 @@
+#!/bin/bash
+# Sets up a server for Strata: the relay that phones and computers meet on, and the updates of the phone app.
+# Run it as a normal user who may use sudo, on Debian or Ubuntu. Running it again updates everything in place.
+#
+#   server/setup <web address of this server> [branch]
+#
+# Needs Java 21, git and an Android SDK in ~/Android/Sdk with its licences accepted. Ports 443 and 80 (TCP) and 7842 (UDP) must be open.
+set -euo pipefail
+address=${1:?"usage: server/setup <web address> [branch]"}
+branch=${2:-main}
+origin=$(git -C "$(dirname "$0")" remote get-url origin | sed -E 's|^git@([^:]+):|https://\1/|')
+home=~/strata
+umask 077
+mkdir -p "$home"/{bin,store,signing} && mkdir -p -m 755 "$home/www/updates"
+
+# get <web address> <sha256> <program inside the archive>
+get() {
+  local file; file=$(mktemp)
+  curl -fsSL "$1" -o "$file"
+  echo "$2  $file" | sha256sum -c --quiet
+  tar xzOf "$file" "$3" > "$home/bin/$3.new"
+  chmod 755 "$home/bin/$3.new" && mv "$home/bin/$3.new" "$home/bin/$3" && rm "$file"
+}
+get https://github.com/n0-computer/iroh/releases/download/v1.7.0/iroh-relay-v1.7.0-x86_64-unknown-linux-musl.tar.gz \
+  5bae9cb4a5cc08a727d2dc8cb1572908daf1311db60daff863b60cb021f53704 iroh-relay
+get https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz \
+  5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb caddy
+
+# Computers and phones prove with this word that they may use the relay.
+[ -s "$home/token" ] || openssl rand -hex 24 > "$home/token"
+# Phones only accept updates signed with this key. Losing it means installing the app again on every phone.
+if [ ! -s "$home/signing/strata.jks" ]; then
+  openssl rand -hex 24 > "$home/signing/password"
+  keytool -genkeypair -keystore "$home/signing/strata.jks" -storepass:file "$home/signing/password" \
+    -alias strata -keyalg RSA -keysize 4096 -validity 20000 -dname CN=Strata
+fi
+
+cat > "$home/Caddyfile" <<END
+{
+  admin off
+  storage file_system $home/store
+  acme_ca https://acme-v02.api.letsencrypt.org/directory
+}
+$address {
+  handle /updates/* {
+    root * $home/www
+    file_server
+  }
+  handle {
+    reverse_proxy https://127.0.0.1:18443 {
+      transport http {
+        tls_insecure_skip_verify
+      }
+    }
+  }
+}
+END
+
+certificate=$home/store/certificates/acme-v02.api.letsencrypt.org-directory/$address/$address
+cat > "$home/relay.toml" <<END
+http_bind_addr = "127.0.0.1:18480"
+enable_quic_addr_discovery = true
+enable_metrics = false
+access.shared_token = ["$(cat "$home/token")"]
+[tls]
+https_bind_addr = "127.0.0.1:18443"
+quic_bind_addr = "[::]:7842"
+cert_mode = "Reloading"
+manual_cert_path = "$certificate.crt"
+manual_key_path = "$certificate.key"
+END
+
+[ -d "$home/source" ] || git clone -q "$origin" "$home/source"
+
+unit() { sudo tee "/etc/systemd/system/$1" > /dev/null; }
+unit strata-caddy.service <<END
+[Unit]
+Description=Strata web address
+Wants=network-online.target
+After=network-online.target
+[Service]
+User=$USER
+ExecStart=$home/bin/caddy run --config $home/Caddyfile
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+END
+unit strata-relay.service <<END
+[Unit]
+Description=Strata relay
+After=strata-caddy.service
+StartLimitIntervalSec=0
+[Service]
+User=$USER
+ExecStart=$home/bin/iroh-relay --config-path $home/relay.toml
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+END
+unit strata-build.service <<END
+[Unit]
+Description=Strata phone app build
+[Service]
+Type=oneshot
+User=$USER
+Nice=10
+WorkingDirectory=$home/source
+Environment=ANDROID_HOME=$HOME/Android/Sdk UPDATES=https://$address/updates/
+ExecStartPre=git fetch -q origin $branch
+ExecStartPre=git checkout -qf --detach FETCH_HEAD
+ExecStart=$home/source/server/build-phone
+END
+unit strata-build.timer <<END
+[Unit]
+Description=Looks for changes to the Strata phone app
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+[Install]
+WantedBy=timers.target
+END
+sudo systemctl daemon-reload
+sudo systemctl enable -q strata-caddy.service strata-relay.service strata-build.timer
+sudo systemctl restart strata-caddy.service strata-relay.service strata-build.timer
+
+echo "Ready. The relay is https://$address and its word is in $home/token."
+echo "The phone app will be at https://$address/updates/strata.apk after the first build."
+echo "Keep a copy of $home/signing somewhere safe."

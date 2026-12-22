@@ -1,0 +1,30 @@
+#!/bin/bash
+# Builds and signs the phone app when it has changed, and offers it to the phones.
+# strata-build.timer runs this every two minutes, right after fetching the newest code.
+set -euo pipefail
+umask 022
+home=~/strata
+updates=$home/www/updates
+cd "$(dirname "$0")/../phone"
+
+commit=$(git log -1 --format=%H -- .)
+grep -qs "$commit" "$updates/strata.json" && exit
+# A build that failed is tried again after an hour, or as soon as the app changes.
+[ "$(cat "$home/tried" 2> /dev/null)" = "$commit" ] && [ -n "$(find "$home/tried" -mmin -60)" ] && exit
+echo "$commit" > "$home/tried"
+
+# Minutes since 1970: always larger for later code, whichever branch it came through.
+number=$(($(git log -1 --format=%ct -- .) / 60))
+name=$(date -d "@$((number * 60))" +%Y.%m.%d-%H%M)
+./gradlew -q --no-daemon --no-configuration-cache assembleRelease -Pstrata.number="$number" -Pstrata.name="$name" \
+  -Pstrata.updates="$UPDATES" -Pstrata.keystore="$home/signing/strata.jks" -Pstrata.password="$home/signing/password"
+
+file=strata-$number.apk
+cp app/build/outputs/apk/release/app-release.apk "$updates/$file"
+printf '{"versionCode":%d,"versionName":"%s","size":%d,"sha256":"%s","file":"%s","commit":"%s"}\n' \
+  "$number" "$name" "$(stat -c %s "$updates/$file")" "$(sha256sum "$updates/$file" | cut -d' ' -f1)" "$file" "$commit" > "$updates/new"
+mv "$updates/new" "$updates/strata.json"
+ln -sfn "$file" "$updates/strata.apk"
+# Phones may still be downloading the version before this one.
+find "$updates" -name 'strata-*.apk' ! -name "$file" -mmin +60 -delete
+echo "published $name"
