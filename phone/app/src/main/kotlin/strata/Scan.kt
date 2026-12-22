@@ -22,7 +22,9 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,8 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.google.zxing.*
 import com.google.zxing.common.HybridBinarizer
@@ -56,22 +61,32 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
         onPauseOrDispose { }
     }
     DisposableEffect(Unit) {
+        // The clock and Android's buttons stand on the dark picture here.
+        val bars = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val before = bars?.isAppearanceLightStatusBars ?: false
+        fun light(on: Boolean) { bars?.isAppearanceLightStatusBars = on; bars?.isAppearanceLightNavigationBars = on }
+        light(false)
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        onDispose {
+            light(before)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
     BackHandler(onBack = close)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // Without the empty pointerInput, taps would reach the screen behind.
+    Box(Modifier.fillMaxSize().background(Color(0xFF1C1B18)).pointerInput(Unit) {}) {
         if (allowed && !broken) Camera({ broken = true }) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); found(it) }
         else if (broken || refused) Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (broken) "The camera could not be opened." else "Strata needs the camera to read the code on your computer.", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+            Text(if (broken) "The camera could not be opened." else "Strata needs the camera to read the code on your computer.", color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
             if (!broken) Button({
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-            }, Modifier.padding(top = 20.dp).heightIn(min = 48.dp)) { Text("Open settings") }
+            }, Modifier.padding(top = 20.dp).heightIn(min = 44.dp)) { Text("Open settings", style = MaterialTheme.typography.labelLargeEmphasized) }
         }
-        Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(close, Modifier.size(48.dp), colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White)) { Symbol(R.drawable.ic_close, "Close") }
-            Text("Point at the code on your computer", Modifier.padding(start = 8.dp), Color.White, style = MaterialTheme.typography.name)
+        if (allowed && !broken) Column(Modifier.align(Alignment.Center).padding(bottom = 88.dp), Arrangement.spacedBy(32.dp), Alignment.CenterHorizontally) {
+            Box(Modifier.size(264.dp).border(3.dp, Color.White, RoundedCornerShape(31.dp)))
+            Text("Point at the code on your computer", color = Color.White, style = MaterialTheme.typography.titleMediumEmphasized)
         }
+        Round(R.drawable.ic_close, "Close", Modifier.statusBarsPadding().padding(start = 16.dp, top = 10.dp), close)
     }
 }
 

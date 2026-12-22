@@ -2,55 +2,136 @@ package strata
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontWeight.Companion.Bold
+import androidx.compose.ui.text.font.FontWeight.Companion.Medium
+import androidx.compose.ui.text.font.FontWeight.Companion.Normal
+import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+// The colours, sizes and type below are the variables and styles of the "Strata Design System" file in Figma.
+
 private val light = lightColorScheme(
-    primary = Color(0xFF1F5C4D), onPrimary = Color.White,
-    secondaryContainer = Color(0xFFDDE7E3), onSecondaryContainer = Color(0xFF123B31), secondary = Color(0xFF1F5C4D),
-    background = Color(0xFFF4F5F4), onBackground = Color(0xFF161A18),
-    surface = Color(0xFFF4F5F4), onSurface = Color(0xFF161A18), onSurfaceVariant = Color(0xFF58615D),
-    surfaceContainer = Color.White, surfaceContainerLow = Color.White, surfaceContainerHigh = Color(0xFFE8EBE9),
-    outlineVariant = Color(0xFFDCE0DE), error = Color(0xFF9C2F22),
+    primary = Color(0xFFA6522C), onPrimary = Color.White, primaryContainer = Color(0xFFF7E7DC), onPrimaryContainer = Color(0xFF7A3519), inversePrimary = Color(0xFFE69870),
+    secondary = Color(0xFF795E52), onSecondary = Color.White, secondaryContainer = Color(0xFFE7CCBC), onSecondaryContainer = Color(0xFF2E1E16),
+    tertiary = Color(0xFF2E6135), onTertiary = Color.White, tertiaryContainer = Color(0xFFD4ECCE), onTertiaryContainer = Color(0xFF0E280D),
+    background = Color(0xFFEEECE7), onBackground = Color(0xFF1C1B18), surface = Color(0xFFFCFAF6), onSurface = Color(0xFF1C1B18), onSurfaceVariant = Color(0xFF57534D),
+    surfaceDim = Color(0xFFF4EFE6), surfaceBright = Color(0xFFFCFAF6), surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFCFAF6),
+    surfaceContainer = Color(0xFFF6F3ED), surfaceContainerHigh = Color(0xFFEEECE7), surfaceContainerHighest = Color(0xFFE7E4DD), surfaceTint = Color(0xFFA6522C),
+    inverseSurface = Color(0xFF1C1B18), inverseOnSurface = Color(0xFFFCFAF6), outline = Color(0xFF8E887F), outlineVariant = Color(0xFFE3DFD7),
+    error = Color(0xFFBA1A1A), onError = Color.White, errorContainer = Color(0xFFFFEDEA), onErrorContainer = Color(0xFFBA1A1A),
 )
 
 private val dark = darkColorScheme(
-    primary = Color(0xFF8CCFBB), onPrimary = Color(0xFF06231B),
-    secondaryContainer = Color(0xFF29423A), onSecondaryContainer = Color(0xFFCDEBE0), secondary = Color(0xFF8CCFBB),
-    background = Color(0xFF111312), onBackground = Color(0xFFECEFED),
-    surface = Color(0xFF111312), onSurface = Color(0xFFECEFED), onSurfaceVariant = Color(0xFFA5AFAA),
-    surfaceContainer = Color(0xFF1B1E1D), surfaceContainerLow = Color(0xFF1B1E1D), surfaceContainerHigh = Color(0xFF272B29),
-    outlineVariant = Color(0xFF313634), error = Color(0xFFF0A598),
+    primary = Color(0xFFE69870), onPrimary = Color(0xFF3B1809), primaryContainer = Color(0xFF5C250E), onPrimaryContainer = Color(0xFFFFDCC9), inversePrimary = Color(0xFFA6522C),
+    secondary = Color(0xFFCBADA0), onSecondary = Color(0xFF2E1E16), secondaryContainer = Color(0xFF463228), onSecondaryContainer = Color(0xFFF3E3D8),
+    tertiary = Color(0xFFB5DCB4), onTertiary = Color(0xFF0E280D), tertiaryContainer = Color(0xFF294426), onTertiaryContainer = Color(0xFFD4ECCE),
+    background = Color(0xFF131311), onBackground = Color(0xFFF4EFE6), surface = Color(0xFF141412), onSurface = Color(0xFFF4EFE6), onSurfaceVariant = Color(0xFFACA69D),
+    surfaceDim = Color(0xFF11100E), surfaceBright = Color(0xFF38342F), surfaceContainerLowest = Color(0xFF131311), surfaceContainerLow = Color(0xFF21201D),
+    surfaceContainer = Color(0xFF25221F), surfaceContainerHigh = Color(0xFF2B2824), surfaceContainerHighest = Color(0xFF38342F), surfaceTint = Color(0xFFE69870),
+    inverseSurface = Color(0xFFF4EFE6), inverseOnSurface = Color(0xFF1C1B18), outline = Color(0xFF5E5951), outlineVariant = Color(0xFF38342F),
+    error = Color(0xFFFFB4AB), onError = Color(0xFF690005), errorContainer = Color(0xFF690005), onErrorContainer = Color(0xFFFFDAD6),
 )
 
-/** Four text sizes for the whole app. */
-private val type = Typography(
-    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp, lineBreak = LineBreak.Heading),
-    titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, lineBreak = LineBreak.Paragraph),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontFeatureSettings = "tnum"),
+/** A soft fill and the colour of what stands on it. */
+class Tint(val back: Color, val on: Color)
+private fun tint(back: Long, on: Long) = Tint(Color(back), Color(on))
+
+/** What Material has no name for. The backdrop behind everything is Material's background. */
+class Extra(
+    val panel: Color, val card: Color, val muted: Color, val hairline: Color, val rim: Color, val dock: Color, val sheet: Color, val scrim: Color, val lift: Color, val near: Color,
+    val peach: Tint, val sage: Tint, val plum: Tint, val amber: Tint, val teal: Tint, val stone: Tint,
 )
-val Typography.name get() = bodyLarge.copy(fontWeight = FontWeight.Medium, lineHeight = 22.sp)
+
+private val lightExtra = Extra(
+    panel = Color(0xFFFDFCF9), card = Color.White, muted = Color(0xFF726D65), hairline = Color.White.copy(alpha = 0.86f), rim = Color.White.copy(alpha = 0.90f),
+    dock = Color.White.copy(alpha = 0.64f), sheet = Color.White.copy(alpha = 0.74f), scrim = Color.Black.copy(alpha = 0.32f), lift = Color(0xFF38281C).copy(alpha = 0.12f), near = Color(0xFF1C1B18).copy(alpha = 0.07f),
+    peach = tint(0xFFF7E7DC, 0xFF6E2E14), sage = tint(0xFFD4ECCE, 0xFF204523), plum = tint(0xFFEFEAFB, 0xFF3C2A6B), amber = tint(0xFFFCECD5, 0xFF8A5314), teal = tint(0xFFD5EFEA, 0xFF1F635B), stone = tint(0xFFEEECE7, 0xFF5E5951),
+)
+
+private val darkExtra = Extra(
+    panel = Color(0xFF1B1B18), card = Color(0xFF2B2824), muted = Color(0xFF9B958C), hairline = Color.White.copy(alpha = 0.14f), rim = Color.White.copy(alpha = 0.26f),
+    dock = Color(0xFF2C2926).copy(alpha = 0.62f), sheet = Color(0xFF2F2B27).copy(alpha = 0.66f), scrim = Color.Black.copy(alpha = 0.56f), lift = Color.Black.copy(alpha = 0.50f), near = Color.Black.copy(alpha = 0.34f),
+    peach = tint(0xFF5C250E, 0xFFF7CEB5), sage = tint(0xFF294426, 0xFFC7ECC3), plum = tint(0xFF3C2A6B, 0xFFDFD4FA), amber = tint(0xFF463228, 0xFFF7CEB5), teal = tint(0xFF17403B, 0xFFBCE9E1), stone = tint(0xFF2B2824, 0xFFACA69D),
+)
+
+private val LocalExtra = staticCompositionLocalOf { lightExtra }
+val MaterialTheme.extra: Extra @Composable @ReadOnlyComposable get() = LocalExtra.current
+
+private val flex = FontFamily(listOf(Normal, Medium, SemiBold, Bold).map { Font(R.font.flex, it, variationSettings = FontVariation.Settings(FontVariation.weight(it.weight))) })
+
+private fun style(size: Int, line: Int, weight: FontWeight, breaks: LineBreak = LineBreak.Simple) = TextStyle(
+    fontFamily = flex, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, fontFeatureSettings = "tnum", lineBreak = breaks,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+)
+
+private val type = Typography(
+    headlineLarge = style(32, 40, Normal, LineBreak.Heading), headlineLargeEmphasized = style(32, 40, SemiBold, LineBreak.Heading),
+    titleLarge = style(22, 28, Normal, LineBreak.Heading), titleLargeEmphasized = style(22, 28, SemiBold, LineBreak.Heading),
+    titleMedium = style(16, 24, Medium, LineBreak.Heading), titleMediumEmphasized = style(16, 24, Bold, LineBreak.Heading),
+    titleSmall = style(14, 20, Medium), titleSmallEmphasized = style(14, 20, Bold),
+    bodyLarge = style(16, 24, Normal, LineBreak.Paragraph), bodyLargeEmphasized = style(16, 24, Medium, LineBreak.Paragraph),
+    bodyMedium = style(14, 20, Normal, LineBreak.Paragraph), bodyMediumEmphasized = style(14, 20, Medium, LineBreak.Paragraph),
+    bodySmall = style(12, 16, Normal), bodySmallEmphasized = style(12, 16, Medium),
+    labelLarge = style(14, 20, Medium), labelLargeEmphasized = style(14, 20, SemiBold),
+    labelMedium = style(12, 16, Medium), labelMediumEmphasized = style(12, 16, SemiBold),
+    labelSmall = style(11, 16, Medium), labelSmallEmphasized = style(11, 16, SemiBold),
+)
 
 @Composable
-fun Look(content: @Composable () -> Unit) = MaterialExpressiveTheme(
-    colorScheme = if (isSystemInDarkTheme()) dark else light,
-    motionScheme = MotionScheme.expressive(), typography = type, content = content,
-)
+fun Look(content: @Composable () -> Unit) {
+    val night = isSystemInDarkTheme()
+    MaterialExpressiveTheme(if (night) dark else light, MotionScheme.expressive(), typography = type) {
+        CompositionLocalProvider(
+            LocalExtra provides if (night) darkExtra else lightExtra,
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+            LocalRippleConfiguration provides RippleConfiguration(rippleAlpha = RippleAlpha(0.16f, 0.10f, 0.08f, 0.12f)),
+            content = content,
+        )
+    }
+}
+
+/** How a category looks: its icon and its soft colour. */
+class Kind(val icon: Int, val tint: Tint)
+
+@Composable
+@ReadOnlyComposable
+fun kind(category: String): Kind = MaterialTheme.extra.run {
+    when (category) {
+        "Coding" -> Kind(R.drawable.ic_code, peach)
+        "Work" -> Kind(R.drawable.ic_work, peach)
+        "Design" -> Kind(R.drawable.ic_palette, plum)
+        "Writing" -> Kind(R.drawable.ic_edit_note, plum)
+        "Research" -> Kind(R.drawable.ic_travel_explore, sage)
+        "Learning" -> Kind(R.drawable.ic_school, sage)
+        "Communication" -> Kind(R.drawable.ic_forum, teal)
+        "Planning" -> Kind(R.drawable.ic_checklist, teal)
+        "Leisure" -> Kind(R.drawable.ic_sports_esports, amber)
+        "Journal" -> Kind(R.drawable.ic_menu_book, amber)
+        "Idle" -> Kind(R.drawable.ic_bedtime, stone)
+        else -> Kind(R.drawable.ic_inventory_2, stone)
+    }
+}
 
 /** Reads from the store away from the screen's thread, and again whenever something changed. Null until the first answer, and the last answer until the next one. */
 @Composable
@@ -69,25 +150,47 @@ fun clock(): Long = produceState(now()) { while (true) { delay(60_000 - System.c
 fun dayOf(time: Long): LocalDate = Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault()).minusHours(4).toLocalDate()
 fun LocalDate.begin(): Long = atTime(4, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
 
-private val long = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
-private val short = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+private fun words(pattern: String) = DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)
+private val long = words("EEEE d MMMM")
+private val short = words("EEE d MMM")
+private val weekday = words("EEEE")
+private val monthly = words("MMMM yyyy")
 fun LocalDate.title(): String = format(long)
-fun LocalDate.brief(): String = format(short)
+fun LocalDate.weekday(): String = format(weekday)
+fun YearMonth.title(): String = format(monthly)
 
+private val hours24 = words("HH:mm")
+private val hours12 = words("h:mm")
+private val half = words("a")
+
+/** "2:40 PM", "2:40 – 3:05 PM", "11:30 AM – 12:10 PM" or "14:40 – 15:05". */
 @Composable
-fun hour(time: Long): String {
-    val pattern = if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm a"
-    return Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
+fun span(entry: Entry): String {
+    val (from, to) = listOf(entry.start, entry.end).map { Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()) }
+    val full = DateFormat.is24HourFormat(LocalContext.current)
+    val (a, b) = from.format(half) to to.format(half)
+    if (from.format(hours24) == to.format(hours24)) return if (full) from.format(hours24) else "${from.format(hours12)} $a"
+    if (full) return "${from.format(hours24)} – ${to.format(hours24)}"
+    return "${from.format(hours12)}${if (a == b) "" else " $a"} – ${to.format(hours12)} $b"
 }
 
-/** "14:20", "Yesterday, 14:20" or "Thu 18 Dec, 14:20". */
-@Composable
-fun moment(time: Long): String {
-    val today = dayOf(clock())
-    return when (val day = dayOf(time)) {
-        today -> hour(time)
-        today.minusDays(1) -> "Yesterday, ${hour(time)}"
-        else -> "${day.format(short)}, ${hour(time)}"
+/** "Yesterday, " or "Thu 18 Dec, " in front of a time that is not from today. */
+fun LocalDate.before(today: LocalDate): String = when (this) {
+    today -> ""
+    today.minusDays(1) -> "Yesterday, "
+    else -> "${format(short)}, "
+}
+
+/** "12 min ago", "3 hours ago", "on Sunday" or "on Thu 3 Dec". */
+fun ago(time: Long, now: Long): String {
+    val minutes = (now - time) / 60
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 120 -> "1 hour ago"
+        minutes < 24 * 60 -> "${minutes / 60} hours ago"
+        minutes < 6 * 24 * 60 -> "on ${dayOf(time).weekday()}"
+        else -> "on ${dayOf(time).format(short)}"
     }
 }
 
@@ -95,8 +198,8 @@ fun duration(seconds: Long): String {
     val minutes = ((seconds + 30) / 60).coerceAtLeast(1)
     return when {
         minutes < 60 -> "$minutes min"
-        minutes % 60 == 0L -> "${minutes / 60} h"
-        else -> "${minutes / 60} h ${minutes % 60} min"
+        minutes % 60 == 0L -> "${minutes / 60}h"
+        else -> "${minutes / 60}h ${minutes % 60}m"
     }
 }
 

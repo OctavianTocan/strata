@@ -1,5 +1,5 @@
 <resources>
-    <color name="ground">#111312</color>
+    <color name="ground">#131311</color>
     <style name="Strata" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
         <item name="android:windowSplashScreenBackground">@color/ground</item>

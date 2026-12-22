@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,28 +22,26 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 
-sealed interface Update {
-    /** [checked] is null until the server has answered once. */
-    data class Current(val checked: Long?) : Update
-    data class Ready(val name: String) : Update
-    data class Installing(val name: String) : Update
-    data class Failed(val why: String) : Update
-}
+/** A newer version that is on this phone, and how far its installation is. */
+data class Update(val name: String, val phase: Phase = Phase.Ready)
+
+/** Android wants the person to allow updates once: that is [Asking]. */
+enum class Phase { Ready, Asking, Installing, Failed }
 
 /** New versions come from our own server. Android only accepts them when they carry the signature of this version. */
 class Updates(private val context: Context) {
-    val state = MutableStateFlow<Update>(Update.Current(null))
+    val state = MutableStateFlow<Update?>(null)
     private val one = Mutex()
     private val file = File(context.cacheDir, "update.apk")
 
     /** Asks the server, and downloads a newer version when there is one. */
     suspend fun check() = withContext(Dispatchers.IO) {
-        if (BuildConfig.UPDATES.isEmpty() || !one.tryLock()) return@withContext
+        if (BuildConfig.UPDATES.isEmpty() || state.value?.phase == Phase.Installing || !one.tryLock()) return@withContext
         try {
             val latest = JSONObject(String(open("strata.json").inputStream.use { it.readNBytes(10_000) }))
             if (latest.getInt("versionCode") <= BuildConfig.VERSION_CODE) {
                 file.delete()
-                state.value = Update.Current(now())
+                state.value = null
                 return@withContext
             }
             val (size, hash) = latest.getLong("size") to latest.getString("sha256")
@@ -49,12 +49,12 @@ class Updates(private val context: Context) {
                 open(latest.getString("file")).inputStream.use { from -> file.outputStream().use { from.copyTo(it) } }
                 if (file.length() != size || hash(file) != hash) throw IOException("the download is damaged")
             }
-            state.value = Update.Ready(latest.getString("versionName"))
+            val name = latest.getString("versionName")
+            state.update { if (it != null && it.name == name && it.phase != Phase.Failed) it else Update(name) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.i("strata", "update: ${e.message}")
-            if (state.value !is Update.Ready) state.value = Update.Failed("The update server could not be reached.")
         } finally { one.unlock() }
     }
 
@@ -71,15 +71,24 @@ class Updates(private val context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    private fun allowed() = context.packageManager.canRequestPackageInstalls()
+
     /** Android lets an app replace itself without asking once the app has installed itself before. */
     suspend fun installQuietly() {
         val from = context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
-        if (state.value is Update.Ready && from == context.packageName) install()
+        if (state.value?.phase == Phase.Ready && from == context.packageName && allowed()) install()
     }
 
+    /** Opens the place where Android asks whether Strata may update itself. */
+    fun allow() = context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+    /** Goes on when the person comes back and has allowed it. */
+    suspend fun resume() { if (state.value?.phase == Phase.Asking && allowed()) install() }
+
     suspend fun install() = withContext(Dispatchers.IO) {
-        val ready = state.value as? Update.Ready ?: return@withContext
-        state.value = Update.Installing(ready.name)
+        val new = state.value ?: return@withContext
+        state.value = new.copy(phase = if (allowed()) Phase.Installing else Phase.Asking)
+        if (!allowed()) return@withContext
         try {
             val installer = context.packageManager.packageInstaller
             installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
@@ -95,7 +104,8 @@ class Updates(private val context: Context) {
                 session.commit(PendingIntent.getBroadcast(context, 0, back, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE).intentSender)
             }
         } catch (e: IOException) {
-            state.value = Update.Failed("The update could not be prepared: ${e.message}")
+            Log.w("strata", "install: ${e.message}")
+            state.value = new.copy(phase = Phase.Failed)
         }
     }
 }
@@ -110,10 +120,10 @@ class Installed : BroadcastReceiver() {
                 context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
-            PackageInstaller.STATUS_FAILURE_ABORTED -> app.updates.state.update { if (it is Update.Installing) Update.Ready(it.name) else it }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> app.updates.state.update { it?.copy(phase = Phase.Ready) }
             else -> {
                 Log.w("strata", "install: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
-                app.updates.state.value = Update.Failed("Android did not accept the update.")
+                app.updates.state.update { it?.copy(phase = Phase.Failed) }
             }
         }
     }
