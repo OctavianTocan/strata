@@ -59,7 +59,8 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
         LaunchedEffect(gone) { if (gone) try { delay(5000) } finally { if (gone) thread { app.store.forget(host.id) } } }
         Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(host.name, style = MaterialTheme.typography.name)
+                // A long name breaks after a hyphen, not inside a word.
+                Text(host.name.replace("-", "-\u200B"), style = MaterialTheme.typography.name)
                 Swap(when {
                     gone -> "Removed. Its entries stay on the computer."
                     host.id in refused -> "It no longer knows this phone. Add it again."

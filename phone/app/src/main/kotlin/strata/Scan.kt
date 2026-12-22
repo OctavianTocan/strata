@@ -47,7 +47,8 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     var allowed by remember { mutableStateOf(context.checkSelfPermission(CAMERA) == PERMISSION_GRANTED) }
     var broken by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(RequestPermission()) { allowed = it }
+    var refused by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { allowed = it; refused = !it }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(CAMERA) }
     // The person may come back from the settings.
     LifecycleResumeEffect(Unit) {
@@ -61,7 +62,7 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (allowed && !broken) Camera({ broken = true }) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); found(it) }
-        else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        else if (broken || refused) Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (broken) "The camera could not be opened." else "Strata needs the camera to read the code on your computer.", color = Color.White, style = MaterialTheme.typography.bodyLarge)
             if (!broken) Button({
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
