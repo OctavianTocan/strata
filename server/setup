@@ -18,7 +18,7 @@ get() {
   local file; file=$(mktemp)
   curl -fsSL "$1" -o "$file"
   echo "$2  $file" | sha256sum -c --quiet
-  tar xzOf "$file" "$3" > "$home/bin/$3.new"
+  tar xzOf "$file" --no-anchored "$3" > "$home/bin/$3.new"
   chmod 755 "$home/bin/$3.new" && mv "$home/bin/$3.new" "$home/bin/$3" && rm "$file"
 }
 get https://github.com/n0-computer/iroh/releases/download/v1.7.0/iroh-relay-v1.7.0-x86_64-unknown-linux-musl.tar.gz \
