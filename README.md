@@ -4,6 +4,8 @@ Strata keeps a private timeline of what you do on your computer and shows it on 
 
 On a Mac it looks at the screen while you work. On a Mac or Linux it can also read your conversations with coding agents (Codex, Claude Code and T3 Code). It turns both into short entries and sends them to a small Android app.
 
+On a Mac, an icon in the menu bar has a red dot while the screen is being recorded. Click it to pause or resume.
+
 ## What leaves your computer
 
 - Screenshots and conversation text go to ChatGPT, with your own subscription, to be summarized. Passwords and keys that Strata recognizes are taken out of text first.

@@ -56,11 +56,13 @@ Answer only with JSON: {\"same\":false,\"title\":\"up to 8 words\",\"summary\":\
         loop {
             ticks.tick().await;
             pictures.retain(|p| now() - p.time < OLDEST);
-            if !mac::locked() && mac::idle_seconds() < 300.0 {
+            if !store.paused() && !mac::locked() && mac::idle_seconds() < 300.0 {
                 let hide = config.hide_apps.clone();
                 let taken = tokio::task::spawn_blocking(move || mac::capture(&hide)).await?;
                 model::report(&store, "screen", &taken.as_ref().map(|_| ()).map_err(|e| anyhow::anyhow!("{e:#}")));
+                // Pause may have been pressed while the picture was being taken.
                 if let Ok(picture) = taken
+                    && !store.paused()
                     && pictures.last().is_none_or(|last| last.differs(&picture))
                 {
                     pictures.push(picture);

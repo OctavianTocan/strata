@@ -260,6 +260,11 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the person paused recording the screen. Kept until they resume it, also after a restart.
+    pub fn paused(&self) -> bool {
+        self.note("paused").ok().flatten().is_some_and(|p| p == "yes")
+    }
+
     /// Takes a note away and returns it, so that it can be used only once.
     pub fn take_note(&self, key: &str) -> Result<Option<String>> {
         let db = self.db.lock().unwrap();

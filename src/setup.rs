@@ -303,7 +303,7 @@ pub fn status() -> Result<()> {
     let ago = |t: i64| match (now() - t) / 60 { 0..=1 => "now".to_string(), m @ 2..=119 => format!("{m} minutes ago"), m if m < 2880 => format!("{} hours ago", m / 60), m => format!("{} days ago", m / 1440) };
     println!("Running:        {}", yes(running()));
     println!("ChatGPT:        {}", if chatgpt::signed_in() { "signed in" } else { "not signed in" });
-    println!("Screen:         {}", if config.screen { "on" } else { "off" });
+    println!("Screen:         {}", if !config.screen { "off" } else if store.paused() { "paused" } else { "on" });
     println!("Conversations:  {}", if config.conversations.is_empty() { "none".into() } else { config.conversations.join(", ") });
     let today = store.between(now() - 86400, now() + 60)?.len();
     let waiting = store.waiting(0, i64::MAX)?;

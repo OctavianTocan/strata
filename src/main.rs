@@ -5,6 +5,8 @@ mod conversations;
 mod home;
 mod link;
 mod memory;
+#[cfg(target_os = "macos")]
+mod menu_mac;
 mod model;
 mod redact;
 mod screen;
@@ -69,6 +71,23 @@ async fn run() -> Result<()> {
     }
     let store = Arc::new(Store::open()?);
     println!("strata {} started on {}", env!("CARGO_PKG_VERSION"), config.name);
+    #[cfg(target_os = "macos")]
+    if config.screen && screen::allowed() {
+        let work = work(store.clone(), config);
+        tokio::spawn(async {
+            if let Err(e) = work.await {
+                eprintln!("Error: {e:?}");
+            }
+            std::process::exit(1);
+        });
+        // macOS wants the menu bar icon on the main thread.
+        menu_mac::show(store);
+        return Ok(());
+    }
+    work(store, config).await
+}
+
+async fn work(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
     tokio::try_join!(
         link::serve(store.clone(), config.clone()),
         screen::watch(store.clone(), config.clone()),
