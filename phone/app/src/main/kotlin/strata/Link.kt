@@ -32,6 +32,9 @@ data class Code(val host: Host, val secret: String) {
 
 class NotPaired : Exception()
 
+/** The link's own exceptions leave the usual message empty. */
+private val Exception.why get() = ((this as? IrohException)?.message() ?: message).orEmpty().take(200)
+
 /** The private connection to the paired computers. It is encrypted from end to end; the relay only passes it on. */
 class Link(private val context: Context, private val store: Store) {
     /** Computers with an open connection right now. */
@@ -82,7 +85,7 @@ class Link(private val context: Context, private val store: Store) {
                 if (!each(String(all, 0, whole).split('\n').map(::JSONObject))) return
             }
         } catch (e: Exception) {
-            if (e !is CancellationException && "not paired" in e.message.orEmpty()) throw NotPaired()
+            if (e !is CancellationException && "not paired" in connection.closeReason().orEmpty()) throw NotPaired()
             throw e
         } finally {
             withContext(NonCancellable) { runCatching { connection.close(0L, ByteArray(0)) } }
@@ -116,7 +119,7 @@ class Link(private val context: Context, private val store: Store) {
                         endpoint(store.hosts()) { endpoint -> hosts.forEach { (id) -> launch { stay(endpoint, id) } } }
                         return@collectLatest
                     } catch (e: IrohException) {
-                        Log.i("strata", "no link: ${e.message}")
+                        Log.i("strata", "no link: ${e.why}")
                         delay(2000)
                     }
                 }
@@ -152,7 +155,7 @@ class Link(private val context: Context, private val store: Store) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.i("strata", "${host.name}: ${e.message?.take(200)}")
+                Log.i("strata", "${host.name}: ${e.why}")
             } finally {
                 if (id in connected.value) store.seen(id)
                 connected.update { it - id }
@@ -174,7 +177,7 @@ class Link(private val context: Context, private val store: Store) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.i("strata", "background, ${host.name}: ${e.message?.take(200)}")
+                    Log.i("strata", "background, ${host.name}: ${e.why}")
                 }
             }
         }
