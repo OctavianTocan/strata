@@ -1,11 +1,20 @@
 package strata
 
+import android.animation.ValueAnimator
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.graphics.Shader
 import androidx.compose.animation.*
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
@@ -27,8 +37,9 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -47,10 +58,29 @@ fun <T> Swap(now: T, modifier: Modifier = Modifier, align: Alignment = Alignment
     now, modifier, { fadeIn(swift()) togetherWith fadeOut(swift()) using SizeTransform(clip = false) { _, _ -> swift() } }, align, "swap",
 ) { content(it) }
 
-/** Unfolds what a tap asks for, and folds it away again. */
+/** Springs from the size of one state of a thing to the size of the next, while the two fade over. */
 @Composable
-fun Unfold(open: Boolean, content: @Composable () -> Unit) =
-    AnimatedVisibility(open, enter = expandVertically(swift(260)) + fadeIn(swift(260)), exit = shrinkVertically(swift(220)) + fadeOut(swift(120))) { content() }
+fun <T> Grow(now: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it }, content: @Composable (T) -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        now, modifier, { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) using SizeTransform(clip = false) { _, _ -> motion.defaultSpatialSpec() } },
+        Alignment.TopStart, "grow", key,
+    ) { content(it) }
+}
+
+/** A tap on a filled shape. While the finger is down its corners tighten and it turns [deep], and the same shows where the keyboard is. */
+@Composable
+fun Modifier.pressable(round: Dp, tight: Dp, fill: Color, deep: Color, rim: Boolean = false, on: Boolean = true, label: String? = null, act: () -> Unit): Modifier {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val focused by touch.collectIsFocusedAsState()
+    val down = pressed || focused
+    val motion = MaterialTheme.motionScheme
+    val corner by animateDpAsState(if (down && ValueAnimator.areAnimatorsEnabled()) tight else round, motion.fastSpatialSpec(), "corner")
+    val back by animateColorAsState(if (down) deep else fill, motion.fastEffectsSpec(), "fill")
+    val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
+    return clip(shape).background(back).then(if (rim) Modifier.border(1.dp, MaterialTheme.extra.rim, shape) else Modifier).clickable(touch, null, on, label, Role.Button, onClick = act)
+}
 
 /** Fades a row in and out. Its place follows the rows above at once, or it would lie over a text that unfolds there. */
 fun LazyItemScope.arriving() = Modifier.animateItem(swift(), null, swift())
@@ -64,28 +94,68 @@ fun Modifier.card(shape: Shape = RoundedCornerShape(20.dp)): Modifier {
 }
 
 /** The picture of the open screen. What floats above it shows it again, out of focus, whenever [moves] changes. */
-class Under(val layer: GraphicsLayer, val moves: () -> Int)
+class Under(val layer: GraphicsLayer, val moves: () -> Int) {
+    var page: LayoutCoordinates? = null
+
+    /** How far each open drawer is up, from 0 to 1. */
+    val drawers = mutableStateListOf<() -> Float>()
+    val up get() = drawers.maxOfOrNull { it() } ?: 0f
+}
 val LocalUnder = staticCompositionLocalOf<Under> { error("nothing is recorded") }
 
-fun Modifier.recorded(under: GraphicsLayer) = drawWithContent {
-    under.record { this@drawWithContent.drawContent() }
-    drawLayer(under)
+fun Modifier.recorded(under: Under) = onPlaced { under.page = it }.drawWithContent {
+    under.layer.record { this@drawWithContent.drawContent() }
+    drawLayer(under.layer)
 }
 
-/** Real glass: the screen below shines through softly, under a [tint]. [dim] darkens it first, like the shade behind a drawer. */
+/** Bends what is below near the edge, a little more for red than for blue, and catches some light there. */
+private const val LENS = """
+uniform shader under;
+uniform float2 area;
+uniform float corner;
+uniform float depth;
+
+float outside(float2 p) {
+    float2 q = abs(p - area / 2) - area / 2 + corner;
+    return length(max(q, 0)) + min(max(q.x, q.y), 0) - corner;
+}
+
+half4 main(float2 p) {
+    float near = clamp(1 + outside(p) / depth, 0, 1);
+    if (near == 0) return under.eval(p);
+    float2 way = float2(outside(p + float2(1, 0)) - outside(p - float2(1, 0)), outside(p + float2(0, 1)) - outside(p - float2(0, 1)));
+    way /= max(length(way), 0.001);
+    float2 bend = way * near * near * depth * 1.6;
+    half4 seen = under.eval(p - bend);
+    seen.r = under.eval(p - bend * 1.12).r;
+    seen.b = under.eval(p - bend * 0.88).b;
+    seen.rgb = min(seen.rgb + half(near * near * abs(dot(way, float2(0.7, 0.7))) * 0.10), half3(1));
+    return seen;
+}
+"""
+
+/** Real glass: the screen below shines through softly, under a [tint]. [dim] darkens it first, like the shade behind a drawer. Glass with a [depth] bends what is below at its edge. */
 @Composable
-fun Modifier.glass(shape: Shape, tint: Color, blur: Dp, shadow: Shadow, dim: Color = Color.Transparent): Modifier {
+fun Modifier.glass(shape: RoundedCornerShape, tint: Color, blur: Dp, shadow: Shadow, dim: Color = Color.Transparent, depth: Dp = 0.dp): Modifier {
     val under = LocalUnder.current
-    val soft = rememberGraphicsLayer()
+    val lens = remember { RuntimeShader(LENS) }
     var place by remember { mutableStateOf(Offset.Zero) }
-    return dropShadow(shape, shadow).clip(shape).onGloballyPositioned { place = it.positionInRoot() }.drawBehind {
-        under.moves()
-        val radius = blur.toPx()
-        soft.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-        soft.record { translate(-place.x, -place.y) { drawLayer(under.layer) } }
-        drawLayer(soft)
-        drawRect(dim)
-        drawRect(tint)
+    return dropShadow(shape, shadow).clip(shape).onGloballyPositioned { here -> under.page?.takeIf { it.isAttached }?.let { place = it.localPositionOf(here) } }.drawWithCache {
+        val soft = obtainGraphicsLayer()
+        val blurred = RenderEffect.createBlurEffect(blur.toPx(), blur.toPx(), Shader.TileMode.CLAMP)
+        soft.renderEffect = (if (depth == 0.dp) blurred else {
+            lens.setFloatUniform("area", size.width, size.height)
+            lens.setFloatUniform("corner", shape.topStart.toPx(size, this))
+            lens.setFloatUniform("depth", depth.toPx())
+            RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(lens, "under"), blurred)
+        }).asComposeRenderEffect()
+        onDrawBehind {
+            under.moves()
+            soft.record { translate(-place.x, -place.y) { drawLayer(under.layer) } }
+            drawLayer(soft)
+            drawRect(dim)
+            drawRect(tint)
+        }
     }.border(1.dp, MaterialTheme.extra.rim, shape)
 }
 

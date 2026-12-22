@@ -15,7 +15,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -32,7 +34,7 @@ import kotlin.concurrent.thread
 
 /** A sheet of glass over the open screen. Always slides away, also when a button inside closes it. */
 @Composable
-fun Drawer(title: String, close: () -> Unit, gap: Dp = 12.dp, side: Dp = 18.dp, content: @Composable ColumnScope.(shut: () -> Unit) -> Unit) {
+fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScope.(shut: () -> Unit) -> Unit) {
     val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val work = rememberCoroutineScope()
     val extra = MaterialTheme.extra
@@ -47,19 +49,25 @@ fun Drawer(title: String, close: () -> Unit, gap: Dp = 12.dp, side: Dp = 18.dp, 
             landed = true
         }
     }
-    val shade by animateFloatAsState(if (sheet.targetValue == SheetValue.Hidden) 0f else 1f, swift(260), label = "shade")
+    val under = LocalUnder.current
+    val full = LocalWindowInfo.current.containerSize.height.toFloat()
+    var high by remember { mutableIntStateOf(0) }
+    val up = remember(full) { { ((full - runCatching { sheet.requireOffset() }.getOrDefault(full)) / high.coerceAtLeast(1)).coerceIn(0f, 1f) } }
+    DisposableEffect(under, up) {
+        under.drawers += up
+        onDispose { under.drawers -= up }
+    }
     Box(Modifier.fillMaxSize()) {
-        Scrim("Close", onClick = shut, alpha = { shade }, color = extra.scrim)
+        Scrim("Close", onClick = shut, alpha = up, color = extra.scrim)
         BottomSheet(
             Modifier.align(Alignment.TopCenter), sheet, close, dragHandle = null, contentWindowInsets = { WindowInsets() },
             containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp, shadowElevation = 0.dp,
         ) {
             val glow = Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp))
-            Column(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth().glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, glow, extra.scrim)) {
-                Box(Modifier.padding(top = 12.dp, bottom = 16.dp).align(Alignment.CenterHorizontally).size(32.dp, 4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+            Column(Modifier.onSizeChanged { high = it.height }.statusBarsPadding().padding(8.dp).fillMaxWidth().glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, glow, extra.scrim)) {
+                Box(Modifier.padding(top = 12.dp, bottom = gap).align(Alignment.CenterHorizontally).size(32.dp, 4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
                 val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(start = side, end = side, bottom = maxOf(28.dp, below + 8.dp)), Arrangement.spacedBy(gap)) {
-                    Text(title, Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
                     content(shut)
                 }
             }
@@ -68,13 +76,7 @@ fun Drawer(title: String, close: () -> Unit, gap: Dp = 12.dp, side: Dp = 18.dp, 
 }
 
 @Composable
-fun Wide(text: String, soft: Boolean = false, act: () -> Unit) = Button(
-    act, Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = CircleShape,
-    colors = MaterialTheme.colorScheme.run { if (soft) ButtonDefaults.buttonColors(primaryContainer, onPrimaryContainer) else ButtonDefaults.buttonColors() },
-) { Text(text, style = MaterialTheme.typography.labelLargeEmphasized) }
-
-@Composable
-fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) = Drawer("Computers", close) { shut ->
+fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) = Drawer(close, 12.dp, 12.dp) { shut ->
     val connected by app.link.connected.collectAsState()
     val refused by app.link.refused.collectAsState()
     val update by app.updates.state.collectAsState()
@@ -82,7 +84,8 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
     val extra = MaterialTheme.extra
     val time = clock()
     LaunchedEffect(Unit) { app.updates.check() }
-    if (hosts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text("Computers", Modifier.fillMaxWidth().padding(bottom = 4.dp).semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         var open by remember { mutableStateOf<String?>(null) }
         hosts.forEachIndexed { i, host ->
             key(host.id) {
@@ -91,9 +94,9 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
                 LaunchedEffect(gone) { if (gone) try { delay(5000) } finally { if (gone) thread { app.store.forget(host.id) } } }
                 val here = host.id in connected
                 val turn by animateFloatAsState(if (open == host.id) 180f else 0f, swift(260), label = "chevron")
-                Column(Modifier.background(extra.card, part(i, hosts.size))) {
-                    Bar(i, hosts.size, Color.Transparent, if (gone) null else ({ open = host.id.takeIf { it != open } }), "Show more", lead = {
-                        Badge(R.drawable.ic_laptop_mac, if (here) extra.peach else extra.stone)
+                Column(Modifier.background(extra.card, part(i, hosts.size + 1, 20.dp))) {
+                    Bar(i, hosts.size + 1, 20.dp, Color.Transparent, if (gone) null else ({ open = host.id.takeIf { it != open } }), "Show more", lead = {
+                        (if (here) extra.peach else extra.stone).let { Badge(it) { Symbol(R.drawable.ic_laptop_mac, size = 20.dp, tint = it.on) } }
                     }, trail = {
                         Swap(gone, align = Alignment.CenterEnd) {
                             if (it) TextButton({ gone = false }) { Text("Undo", style = MaterialTheme.typography.labelLargeEmphasized) }
@@ -107,29 +110,31 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
                                 here -> "Connected"
                                 host.seen == 0L -> "Not connected yet"
                                 else -> "Seen ${ago(host.seen, time)}"
-                            }) { Quiet(it) }
+                            }) { Text(it, color = if (it == "Connected") colors.primary else colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
                             if (!gone) host.trouble.forEach { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
                         }
                     }) {
                         // A long name breaks after a hyphen, not inside a word.
                         Text(host.name.replace("-", "-\u200B"), style = MaterialTheme.typography.titleMediumEmphasized)
                     }
-                    Unfold(open == host.id && !gone) {
-                        Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { Hold("Hold to remove", "Keep holding to remove", R.drawable.ic_delete) { gone = true } }
+                    Grow(open == host.id && !gone, Modifier.fillMaxWidth()) {
+                        if (it) Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { Hold("Hold to remove", "Keep holding to remove", R.drawable.ic_delete) { gone = true } }
                     }
                 }
             }
         }
+        Bar(hosts.size, hosts.size + 1, 20.dp, extra.card, { add(); shut() }, lead = {
+            Badge(Tint(colors.primaryContainer, colors.onPrimaryContainer)) { Symbol(R.drawable.ic_add, tint = colors.onPrimaryContainer) }
+        }) { Text("Add a computer", style = MaterialTheme.typography.titleMediumEmphasized) }
     }
-    Wide(if (hosts.isEmpty()) "Scan the code" else "Add a computer", soft = true) { add(); shut() }
-    Swap(update, Modifier.fillMaxWidth().padding(top = 4.dp), Alignment.Center) { new ->
-        if (new == null) Text("Strata ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth(), extra.muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
-        else Row(Modifier.fillMaxWidth().padding(start = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Swap(update, Modifier.fillMaxWidth(), Alignment.Center) { new ->
+        if (new == null) Text("Strata ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth(), colors.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+        else Row(Modifier.fillMaxWidth().background(extra.card, RoundedCornerShape(20.dp)).padding(start = 18.dp, top = 14.dp, end = 14.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(new.title(), style = MaterialTheme.typography.titleSmallEmphasized)
-                Text(new.name, color = extra.muted, style = MaterialTheme.typography.bodySmall)
+                Text(new.title(), style = MaterialTheme.typography.titleMediumEmphasized)
+                Quiet(new.name)
             }
-            Go(app, new)
+            Go(app, new, Modifier.width(112.dp))
         }
     }
 }
@@ -144,7 +149,7 @@ fun Pair(app: App, code: Code, agreed: Boolean, scan: () -> Unit, close: () -> U
     val connecting = Talk("Connecting to $name", "Keep Strata open for a moment.", null)
     val old = "Scan again"
     var talk by remember { mutableStateOf(if (agreed) connecting else Talk("Connect to $name?", "What this computer records will show up on this phone.", "Connect")) }
-    Drawer(talk.title, close, 16.dp) { shut ->
+    Drawer(close, 14.dp, 16.dp) { shut ->
         val haptics = LocalHapticFeedback.current
         LaunchedEffect(talk.button) {
             if (talk.button != null) return@LaunchedEffect
@@ -162,11 +167,15 @@ fun Pair(app: App, code: Code, agreed: Boolean, scan: () -> Unit, close: () -> U
             }
             haptics.performHapticFeedback(HapticFeedbackType.Reject)
         }
-        Badge(R.drawable.ic_laptop_mac, MaterialTheme.extra.peach, Modifier.align(Alignment.CenterHorizontally))
-        Swap(talk, Modifier.fillMaxWidth(), Alignment.TopCenter) {
-            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(20.dp)) {
-                Text(it.text, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
-                if (it.button == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 17.dp))
+        val colors = MaterialTheme.colorScheme
+        Box(Modifier.align(Alignment.CenterHorizontally).size(64.dp).background(colors.primaryContainer, RoundedCornerShape(22.dp)), Alignment.Center) {
+            Symbol(R.drawable.ic_laptop_mac, size = 28.dp, tint = colors.onPrimaryContainer)
+        }
+        Swap(talk, Modifier.fillMaxWidth().padding(bottom = 4.dp), Alignment.TopCenter) {
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                Text(it.title, Modifier.fillMaxWidth().semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmallEmphasized)
+                Text(it.text, Modifier.fillMaxWidth().padding(bottom = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, minLines = 2, style = MaterialTheme.typography.bodyLarge)
+                if (it.button == null) Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), Alignment.Center) { LinearWavyProgressIndicator(Modifier.fillMaxWidth()) }
                 else Wide(it.button) { if (it.button == old) { scan(); shut() } else talk = connecting }
             }
         }

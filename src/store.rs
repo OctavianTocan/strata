@@ -23,6 +23,8 @@ pub struct Entry {
     pub category: String,
     /// "Screen", "Codex", "Claude", "T3 Code", or where imported entries came from.
     pub source: String,
+    /// The AIs that ran in a T3 Code conversation, as T3 Code calls them: "codex,claudeAgent".
+    pub ai: String,
     /// The entry was replaced or removed.
     pub gone: bool,
 }
@@ -67,7 +69,8 @@ pragma journal_mode = wal;
 pragma synchronous = normal;
 create table if not exists entry (
   id text primary key, seq integer not null unique, start integer not null, end integer not null, title text not null,
-  summary text not null, project text not null, category text not null, source text not null, gone integer not null);
+  summary text not null, project text not null, category text not null, source text not null, gone integer not null,
+  ai text not null default '');
 create index if not exists entry_start on entry (start);
 create table if not exists stretch (
   key text primary key, source text not null, conversation text not null, place text not null,
@@ -83,7 +86,7 @@ fn entry(r: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         id: r.get("id")?, seq: r.get("seq")?, start: r.get("start")?, end: r.get("end")?, title: r.get("title")?,
         summary: r.get("summary")?, project: r.get("project")?, category: r.get("category")?, source: r.get("source")?,
-        gone: r.get("gone")?,
+        ai: r.get("ai")?, gone: r.get("gone")?,
     })
 }
 
@@ -99,6 +102,10 @@ impl Store {
         let db = Connection::open(crate::config::dir().join("strata.db"))?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
         db.execute_batch(SCHEMA)?;
+        // The first versions did not note which AI ran.
+        if db.prepare("select ai from entry").is_err() {
+            db.execute_batch("alter table entry add column ai text not null default ''")?;
+        }
         Ok(Self { db: Mutex::new(db), changed: watch::channel(0).0 })
     }
 
@@ -122,9 +129,9 @@ impl Store {
         for e in new {
             seq += 1;
             tx.execute(
-                "insert or replace into entry (id, seq, start, end, title, summary, project, category, source, gone)
-                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
-                params![e.id, seq, e.start, e.end, e.title, e.summary, e.project, e.category, e.source],
+                "insert or replace into entry (id, seq, start, end, title, summary, project, category, source, ai, gone)
+                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
+                params![e.id, seq, e.start, e.end, e.title, e.summary, e.project, e.category, e.source, e.ai],
             )?;
         }
         tx.commit()?;
@@ -146,6 +153,11 @@ impl Store {
 
     pub fn between(&self, from: i64, to: i64) -> Result<Vec<Entry>> {
         self.entries("select * from entry where gone = 0 and start >= ?1 and start < ?2 order by start", [from, to])
+    }
+
+    /// T3 Code entries that do not say yet which AI ran.
+    pub fn without_ai(&self) -> Result<Vec<Entry>> {
+        self.entries("select * from entry where gone = 0 and source = 'T3 Code' and ai = ''", [])
     }
 
     #[cfg(target_os = "macos")]

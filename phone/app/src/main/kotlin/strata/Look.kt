@@ -57,21 +57,21 @@ private val dark = darkColorScheme(
 class Tint(val back: Color, val on: Color)
 private fun tint(back: Long, on: Long) = Tint(Color(back), Color(on))
 
-/** What Material has no name for. The backdrop behind everything is Material's background. */
+/** What Material has no name for. [deep] is the main colour while it is pressed. The backdrop behind everything is Material's background. */
 class Extra(
-    val panel: Color, val card: Color, val muted: Color, val hairline: Color, val rim: Color, val dock: Color, val sheet: Color, val scrim: Color, val lift: Color, val near: Color,
+    val panel: Color, val card: Color, val muted: Color, val hairline: Color, val rim: Color, val dock: Color, val sheet: Color, val scrim: Color, val lift: Color, val near: Color, val deep: Color,
     val peach: Tint, val sage: Tint, val plum: Tint, val amber: Tint, val teal: Tint, val stone: Tint,
 )
 
 private val lightExtra = Extra(
     panel = Color(0xFFFDFCF9), card = Color.White, muted = Color(0xFF726D65), hairline = Color.White.copy(alpha = 0.86f), rim = Color.White.copy(alpha = 0.90f),
-    dock = Color.White.copy(alpha = 0.64f), sheet = Color.White.copy(alpha = 0.74f), scrim = Color.Black.copy(alpha = 0.32f), lift = Color(0xFF38281C).copy(alpha = 0.12f), near = Color(0xFF1C1B18).copy(alpha = 0.07f),
+    dock = Color(0xFFE3DBCF).copy(alpha = 0.34f), sheet = Color.White.copy(alpha = 0.74f), scrim = Color.Black.copy(alpha = 0.32f), lift = Color(0xFF38281C).copy(alpha = 0.12f), near = Color(0xFF1C1B18).copy(alpha = 0.07f), deep = Color(0xFF7A3519),
     peach = tint(0xFFF7E7DC, 0xFF6E2E14), sage = tint(0xFFD4ECCE, 0xFF204523), plum = tint(0xFFEFEAFB, 0xFF3C2A6B), amber = tint(0xFFFCECD5, 0xFF8A5314), teal = tint(0xFFD5EFEA, 0xFF1F635B), stone = tint(0xFFEEECE7, 0xFF5E5951),
 )
 
 private val darkExtra = Extra(
     panel = Color(0xFF1B1B18), card = Color(0xFF2B2824), muted = Color(0xFF9B958C), hairline = Color.White.copy(alpha = 0.14f), rim = Color.White.copy(alpha = 0.26f),
-    dock = Color(0xFF2C2926).copy(alpha = 0.62f), sheet = Color(0xFF2F2B27).copy(alpha = 0.66f), scrim = Color.Black.copy(alpha = 0.56f), lift = Color.Black.copy(alpha = 0.50f), near = Color.Black.copy(alpha = 0.34f),
+    dock = Color.White.copy(alpha = 0.10f), sheet = Color(0xFF2F2B27).copy(alpha = 0.66f), scrim = Color.Black.copy(alpha = 0.56f), lift = Color.Black.copy(alpha = 0.50f), near = Color.Black.copy(alpha = 0.34f), deep = Color(0xFFC87044),
     peach = tint(0xFF5C250E, 0xFFF7CEB5), sage = tint(0xFF294426, 0xFFC7ECC3), plum = tint(0xFF3C2A6B, 0xFFDFD4FA), amber = tint(0xFF463228, 0xFFF7CEB5), teal = tint(0xFF17403B, 0xFFBCE9E1), stone = tint(0xFF2B2824, 0xFFACA69D),
 )
 
@@ -86,6 +86,7 @@ private fun style(size: Int, line: Int, weight: FontWeight, breaks: LineBreak = 
 )
 
 private val type = Typography(
+    displayMediumEmphasized = style(45, 52, SemiBold, LineBreak.Heading), headlineSmallEmphasized = style(24, 32, SemiBold, LineBreak.Heading),
     headlineLarge = style(32, 40, Normal, LineBreak.Heading), headlineLargeEmphasized = style(32, 40, SemiBold, LineBreak.Heading),
     titleLarge = style(22, 28, Normal, LineBreak.Heading), titleLargeEmphasized = style(22, 28, SemiBold, LineBreak.Heading),
     titleMedium = style(16, 24, Medium, LineBreak.Heading), titleMediumEmphasized = style(16, 24, Bold, LineBreak.Heading),
@@ -111,14 +112,14 @@ fun Look(content: @Composable () -> Unit) {
     }
 }
 
-/** How a category looks: its icon and its soft colour. */
-class Kind(val icon: Int, val tint: Tint)
+/** How a category looks: its icon, its soft colour, and the strong colour of a line or an icon without a fill. */
+class Kind(val icon: Int, val tint: Tint, val ink: Color = tint.on)
 
 @Composable
 @ReadOnlyComposable
 fun kind(category: String): Kind = MaterialTheme.extra.run {
     when (category) {
-        "Coding" -> Kind(R.drawable.ic_code, peach)
+        "Coding" -> Kind(R.drawable.ic_code, peach, MaterialTheme.colorScheme.primary)
         "Work" -> Kind(R.drawable.ic_work, peach)
         "Design" -> Kind(R.drawable.ic_palette, plum)
         "Writing" -> Kind(R.drawable.ic_edit_note, plum)
@@ -130,6 +131,25 @@ fun kind(category: String): Kind = MaterialTheme.extra.run {
         "Journal" -> Kind(R.drawable.ic_menu_book, amber)
         "Idle" -> Kind(R.drawable.ic_bedtime, stone)
         else -> Kind(R.drawable.ic_inventory_2, stone)
+    }
+}
+
+/** An AI that a conversation was with. */
+class Ai(val name: String, val logo: Int, val color: Color)
+
+/** The AIs of a conversation, and none for anything else. An app that runs several AIs says which ones ran; the others are called like their AI. */
+@Composable
+@ReadOnlyComposable
+fun ais(entry: Entry): List<Ai> {
+    val plain = MaterialTheme.colorScheme.onSurface
+    return entry.ai.ifEmpty { entry.source.takeIf { it in listOf("Codex", "Claude", "T3 Code") } ?: return emptyList() }.split(",").map {
+        when (it) {
+            "codex", "Codex" -> Ai("Codex", R.drawable.ic_openai, plain)
+            "claudeAgent", "Claude" -> Ai("Claude", R.drawable.ic_claude, Color(0xFFD97757))
+            "antigravity" -> Ai("Antigravity", R.drawable.ic_gemini, Color(0xFF4285F4))
+            "opencode" -> Ai("OpenCode", R.drawable.ic_terminal, plain)
+            else -> Ai(it.replaceFirstChar(Char::uppercase), R.drawable.ic_terminal, plain)
+        }
     }
 }
 
@@ -154,10 +174,12 @@ private fun words(pattern: String) = DateTimeFormatter.ofPattern(pattern, Locale
 private val long = words("EEEE d MMMM")
 private val short = words("EEE d MMM")
 private val weekday = words("EEEE")
-private val monthly = words("MMMM yyyy")
+private val named = words("MMMM")
+private val dated = words("d MMMM")
 fun LocalDate.title(): String = format(long)
 fun LocalDate.weekday(): String = format(weekday)
-fun YearMonth.title(): String = format(monthly)
+fun LocalDate.dated(): String = format(dated)
+fun YearMonth.name(): String = format(named)
 
 private val hours24 = words("HH:mm")
 private val hours12 = words("h:mm")
