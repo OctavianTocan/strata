@@ -360,7 +360,10 @@ fun New(app: App, close: () -> Unit) = Drawer(close, 16.dp, 12.dp) { shut ->
 /** What can be done with everything that is picked, and a way back right after. It takes the place of the tabs. */
 @Composable
 fun Tools(app: App, record: Record, picked: Picked, pieces: Boolean, modifier: Modifier, move: () -> Unit) {
-    val ids = picked.all.toList()
+    // On its way out it still shows what it showed last.
+    var shown by remember { mutableStateOf(picked.all.toList() to picked.done) }
+    if (picked.all.isNotEmpty() || picked.done != null) shown = picked.all.toList() to picked.done
+    val (ids, done) = shown
     fun act(says: String, act: () -> Unit, undo: () -> Unit) {
         thread(block = act)
         picked.all.clear()
@@ -381,7 +384,6 @@ fun Tools(app: App, record: Record, picked: Picked, pieces: Boolean, modifier: M
             say("Put together", ids - lead) { copy(same = lead) }
         }
     }
-    val done = picked.done
     LaunchedEffect(done) { if (done != null) { kotlinx.coroutines.delay(6000); picked.done = null } }
     HorizontalFloatingToolbar(true, modifier.height(64.dp), FloatingToolbarDefaults.standardFloatingToolbarColors(Color.Transparent)) {
         if (ids.isEmpty() && done != null) {
