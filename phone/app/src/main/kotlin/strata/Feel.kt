@@ -113,6 +113,9 @@ fun InteractionSource.touched(): Boolean {
     return on
 }
 
+/** What to fade from where nothing is filled: the [tint] itself, clear. Compose's own transparent is clear black, so whatever starts from it flashes dark. */
+fun Color.orClear(tint: Color) = if (alpha > 0f) this else tint.copy(alpha = 0f)
+
 /** What a tap looks like wherever nothing else answers it: a quiet tint over the whole shape. It shows in full even when the finger is gone at once. */
 object Press : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = PressNode(interactionSource)
@@ -155,7 +158,7 @@ fun Modifier.pressable(round: Dp, tight: Dp, fill: Color, deep: Color, rim: Bool
     val down = touch.touched() || held
     val motion = MaterialTheme.motionScheme
     val corner by animateDpAsState(if (down && ValueAnimator.areAnimatorsEnabled()) tight else round, motion.fastSpatialSpec(), "corner")
-    val back by animateColorAsState(if (down) deep else fill, motion.fastEffectsSpec(), "fill")
+    val back by animateColorAsState(if (down) deep else fill.orClear(deep), motion.fastEffectsSpec(), "fill")
     val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
     return clip(shape).background(back).then(if (rim) Modifier.border(1.dp, MaterialTheme.extra.rim, shape) else Modifier).clickable(touch, null, on, label, Role.Button, onClick = act)
 }

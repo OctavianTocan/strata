@@ -288,8 +288,9 @@ fun Bar(
     val shapes = ListItemDefaults.shapes(shape, shape, loose, loose, shape, shape)
     val space = PaddingValues(start = 14.dp, top = 13.dp, end = 16.dp, bottom = 13.dp)
     val touch = remember { MutableInteractionSource() }
-    val back by animateColorAsState(if (touch.touched()) MaterialTheme.colorScheme.surfaceContainerHighest else color, MaterialTheme.motionScheme.fastEffectsSpec(), "row")
-    val colors = ListItemDefaults.segmentedColors(containerColor = back, disabledContainerColor = color)
+    // The list item fades from one colour to the next by itself.
+    val tint = MaterialTheme.colorScheme.surfaceContainerHighest
+    val colors = ListItemDefaults.segmentedColors(containerColor = if (touch.touched()) tint else color.orClear(tint), disabledContainerColor = color)
     if (act == null) SegmentedListItem(shapes, Modifier, true, lead, trail, null, more, Alignment.CenterVertically, colors, contentPadding = space, content = content)
     else CompositionLocalProvider(LocalRippleConfiguration provides null) {
         SegmentedListItem(act, shapes, Modifier.semantics { if (says != null) onClick(says, null) }, true, lead, trail, null, more, Alignment.CenterVertically, null, null, colors, interactionSource = touch, contentPadding = space, content = content)
@@ -344,7 +345,7 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
     val seen = if (away) 0f else 1f
     val leads by animateFloatAsState(if (pick == null) 0f else 1f, swift(), label = "leads")
     Layout({
-        Box(if (pick == null) Modifier else Modifier.pressable(16.dp, 16.dp, Color.Transparent, colors.surfaceContainerHighest, label = does, on = !away, act = pick).semantics { contentDescription = "$title $more"; heading() })
+        Box(if (pick == null) Modifier else Modifier.pressable(16.dp, 16.dp, Color.Transparent, colors.onSurface.copy(alpha = 0.1f), label = does, on = !away, act = pick).semantics { contentDescription = "$title $more"; heading() })
         Swap(title, Modifier.graphicsLayer { val size = lerp(1f, SMALL, fold()); scaleX = size; scaleY = size; transformOrigin = TransformOrigin(0f, 0f); alpha = seen }) {
             Text(it, quiet.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.headlineLargeEmphasized)
         }
