@@ -115,7 +115,7 @@ private fun Tab(place: Place, on: Boolean, small: Boolean, over: Boolean, near: 
     val press = animateFloatAsState(if (touch.touched()) 0.9f else 1f, motion.fastSpatialSpec(), label = "press")
     val style = MaterialTheme.typography.labelLargeEmphasized
     // Glass takes some of the contrast away.
-    val quiet = lerp(colors.onSurfaceVariant, colors.onSurface, 0.3f)
+    val quiet = lerp(colors.onSurfaceVariant, colors.onSurface, 0.5f)
     Layout({
         Box(Modifier.graphicsLayer { scaleX = press.value * (1f + 0.6f * near() * (1f - near())); scaleY = scaleX }) {
             Symbol(place.icon, size = ICON, tint = quiet, modifier = Modifier.graphicsLayer { alpha = (2f - 2f * near()).coerceAtMost(1f) })

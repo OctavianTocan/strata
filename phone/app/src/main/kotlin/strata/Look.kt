@@ -77,7 +77,7 @@ private val lightExtra = Extra(
 
 private val darkExtra = Extra(
     panel = Color(0xFF1B1B18), card = Color(0xFF2B2824), muted = Color(0xFF9B958C), hairline = Color.White.copy(alpha = 0.14f), rim = Color.White.copy(alpha = 0.26f),
-    dock = Color.White.copy(alpha = 0.10f), sheet = Color(0xFF2F2B27).copy(alpha = 0.66f), scrim = Color.Black.copy(alpha = 0.56f), lift = Color.Black.copy(alpha = 0.50f), near = Color.Black.copy(alpha = 0.34f), deep = Color(0xFFC87044),
+    dock = Color(0xFF45413C).copy(alpha = 0.40f), sheet = Color(0xFF2F2B27).copy(alpha = 0.66f), scrim = Color.Black.copy(alpha = 0.56f), lift = Color.Black.copy(alpha = 0.50f), near = Color.Black.copy(alpha = 0.34f), deep = Color(0xFFC87044),
     peach = tint(0xFF5C250E, 0xFFF7CEB5), sage = tint(0xFF294426, 0xFFC7ECC3), plum = tint(0xFF3C2A6B, 0xFFDFD4FA), amber = tint(0xFF463228, 0xFFF7CEB5), teal = tint(0xFF17403B, 0xFFBCE9E1), stone = tint(0xFF2B2824, 0xFFACA69D),
 )
 
