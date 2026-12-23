@@ -3,6 +3,7 @@ package strata
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -21,17 +22,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -46,12 +52,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -60,6 +66,8 @@ import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** One row of the schedule. */
 sealed interface Line {
@@ -105,20 +113,20 @@ class Rows(val open: MutableState<Set<String>>, val computers: Map<String, Strin
 /** Some room below the last row of a day, and hardly any below the others. */
 private val ROOM = 16.dp
 
-/** Days in one list, like the schedule of a calendar. Something else may come [first]. Rows that are [bare] have no icons. */
+/** Days in one list, like the schedule of a calendar. */
 @Composable
-fun Timeline(lines: List<Line>, rows: Rows, list: LazyListState, side: Dp, bottom: Dp, trip: Trip = { _, _ -> Modifier }, bare: Boolean = false, first: @Composable () -> Unit = { Spacer(Modifier.height(travel + 14.dp)) }) {
+fun Timeline(lines: List<Line>, rows: Rows, list: LazyListState, side: Dp, bottom: Dp, trip: Trip = { _, _ -> Modifier }) {
     val today = dayOf(clock())
-    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side - 8.dp, end = side, bottom = bottom)) {
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side - 8.dp, end = side, bottom = bottom), cacheWindow = Ahead) {
         // Keeps the list at its start when a new entry arrives above.
-        item("start") { first() }
+        item("start") { Spacer(Modifier.height(travel + 14.dp)) }
         lines.forEachIndexed { i, line ->
             val last = i == lines.lastIndex || lines[i + 1].let { it is Line.Day || it is Line.Month }
             val place = Modifier.padding(start = 56.dp, bottom = if (last) ROOM else 2.dp).heightIn(min = if (last && lines.getOrNull(i - 1) is Line.Day) 62.dp else 0.dp)
             when (line) {
                 is Line.Day -> stickyHeader(line.day.toEpochDay(), "day") { Snug { Date(line, line.day == today, list) } }
                 is Line.Month -> item(line.month.toString(), "month") { Month(line.month) }
-                is Line.Work -> item(line.piece.line, "work") { Box(arriving().then(place)) { Work(line.piece, rows, trip(line.piece.line, RoundedCornerShape(28.dp)), line.now, bare) } }
+                is Line.Work -> item(line.piece.line, "work") { Box(arriving().then(place)) { Work(line.piece, rows, trip(line.piece.line, RoundedCornerShape(28.dp)), line.now) } }
                 is Line.Short -> item(line.id, "short") { Box(arriving().then(place)) { Short(line, rows) } }
                 is Line.Idle -> item(line.id, "idle") { Box(arriving().then(place)) { Idle(line.seconds) } }
                 Line.Nothing -> item("nothing", "nothing") { Box(arriving().then(place)) { Text("Nothing yet today.", Modifier.padding(top = 18.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge) } }
@@ -157,71 +165,110 @@ private fun Date(line: Line.Day, today: Boolean, list: LazyListState) {
 private val CLOSED = 34.dp
 private val OPEN = 69.dp
 
+/** How far from the corner of an open piece of work the middle of its icon is, which is also the middle of its first line. */
+private val MIDDLE = 35.dp
+
 /**
  * A piece of work. It opens in place: its icon grows into the shape of its project, a card appears around it, and lines lead from the icon to the steps.
- * Without an icon it is [bare].
+ * Whatever moves asks how far it is only while it is placed or drawn, so nothing is put together again on the way.
  */
 @Composable
-fun Work(piece: Piece, rows: Rows, modifier: Modifier = Modifier, now: Boolean = false, bare: Boolean = false) {
+fun Work(piece: Piece, rows: Rows, modifier: Modifier = Modifier, now: Boolean = false) {
     val id = if (now) "-${piece.line}" else piece.line
     val open = id in rows.open.value != now
-    val f by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "open")
-    val shown = f.coerceIn(0f, 1f)
-    val start = if (bare) 0.dp else CLOSED
-    val more = (if (bare) 18.dp else OPEN) - start
-    val over = 8.dp * (1f - shown)
-    Box(modifier.fillMaxWidth().padding(vertical = 6.dp * shown)) {
-        if (shown > 0f) Box(Modifier.matchParentSize().graphicsLayer { alpha = shown; compositingStrategy = CompositingStrategy.ModulateAlpha }.card(RoundedCornerShape(28.dp)))
-        Box(Modifier.wider(over).clip(RoundedCornerShape(lerp(16.dp, 28.dp, shown))).clickable(onClickLabel = if (open) "Show less" else "Show more") { rows.turn(id) }.padding(horizontal = over)) {
-            if (!bare) Mark(look(piece), piece.project, Modifier.offset(lerp(0.dp, 14.dp, f), lerp(6.dp + beside(MaterialTheme.typography.titleMediumEmphasized, 24.dp), 14.dp, f)).size(lerp(24.dp, 42.dp, f)), now, shown)
-            // The text is as wide as it will be in the end from the beginning, so its lines don't break anew on the way.
-            Grow(open, Modifier.padding(start = start + more * shown, end = 16.dp * shown).offset(y = lerp(6.dp, 11.dp, f)).padding(bottom = lerp(12.dp, 24.dp, shown)).fillMaxWidth()) { open ->
-                Box(Modifier.steady((more + 16.dp) * (if (open) shown - 1f else shown))) { if (open) Whole(piece, rows, now, bare) { f } else Brief(piece) }
+    val f = animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "open")
+    val shown = { f.value.coerceIn(0f, 1f) }
+    // A closed one has no card at all, because the shadows of so many would cost too much.
+    val seen by remember { derivedStateOf { f.value > 0f } }
+    val first = 6.dp + beside(MaterialTheme.typography.titleMediumEmphasized, 0.dp)
+    val top = MIDDLE - beside(MaterialTheme.typography.titleLargeEmphasized, 0.dp)
+    Box(modifier.fillMaxWidth().layout { it, space ->
+        val gap = (6.dp * shown()).roundToPx()
+        val row = it.measure(space)
+        layout(row.width, row.height + 2 * gap) { row.place(0, gap) }
+    }) {
+        if (seen) Box(Modifier.matchParentSize().lifted(shown))
+        Layout(
+            {
+                Mark(look(piece), piece.project, Modifier.size(42.dp), now, open = shown)
+                // Each text has the width that it needs in the end from the beginning, so its lines don't break anew on the way.
+                Grow(open) { if (it) Whole(piece, rows, now, Modifier.padding(end = OPEN + 16.dp)) { f.value } else Brief(piece, Modifier.padding(end = CLOSED)) }
+            },
+            Modifier.wider { 8.dp * (1f - shown()) }.graphicsLayer { clip = true; shape = RoundedCornerShape(lerp(16.dp, 28.dp, shown())) }
+                .clickable(onClickLabel = if (open) "Show less" else "Show more") { rows.turn(id) },
+        ) { (mark, text), space ->
+            val over = (8.dp * (1f - shown())).roundToPx()
+            val words = text.measure(Constraints.fixedWidth(space.maxWidth - 2 * over))
+            val icon = mark.measure(Constraints())
+            val y = lerp(6.dp, top, f.value).roundToPx()
+            layout(space.maxWidth, y + words.height + lerp(6.dp, 13.dp, shown()).roundToPx()) {
+                icon.place(over + lerp(12.dp, MIDDLE, f.value).roundToPx() - icon.width / 2, lerp(first, MIDDLE, f.value).roundToPx() - icon.height / 2)
+                words.place(over + lerp(CLOSED, OPEN, shown()).roundToPx(), y)
             }
         }
     }
 }
 
+/** The card around an open piece of work. The system draws its shadow, because our own would have to be made anew in every picture while the card grows. */
+@Composable
+private fun Modifier.lifted(shown: () -> Float): Modifier {
+    val (fill, rim) = MaterialTheme.extra.card to MaterialTheme.extra.rim
+    return graphicsLayer {
+        alpha = (shown() * 3f).coerceAtMost(1f)
+        shadowElevation = 14.dp.toPx() * shown()
+        shape = RoundedCornerShape(28.dp)
+        clip = true
+        ambientShadowColor = Color.Black.copy(alpha = 0.6f)
+        spotShadowColor = Color.Black.copy(alpha = 0.45f)
+    }.background(fill).border(1.dp, rim, RoundedCornerShape(28.dp))
+}
+
 /** Reaches [by] further on both sides than its place, so a touch has some room around the text. */
-fun Modifier.wider(by: Dp) = layout { it, space ->
-    val more = by.roundToPx()
+fun Modifier.wider(by: Dp) = wider { by }
+
+private fun Modifier.wider(by: () -> Dp) = layout { it, space ->
+    val more = by().roundToPx()
     val wide = it.measure(space.copy(minWidth = (space.minWidth + 2 * more).coerceAtMost(space.maxWidth + 2 * more), maxWidth = space.maxWidth + 2 * more))
     layout(wide.width - 2 * more, wide.height) { wide.place(-more, 0) }
 }
 
-/** Measures a text as if its place were [more] wider, so its lines stay the same while the place changes. */
-private fun Modifier.steady(more: Dp) = layout { it, space ->
-    val wide = (space.maxWidth + more.roundToPx()).coerceAtLeast(0)
-    val text = it.measure(space.copy(minWidth = wide, maxWidth = wide))
-    layout(space.maxWidth, text.height) { text.place(0, 0) }
+/** What a closed piece of work says: when it was, how long ago it began, and with which AIs. */
+@Composable
+fun Brief(piece: Piece, modifier: Modifier = Modifier, at: String = span(piece.start, piece.end)) = Column(modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(piece.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMediumEmphasized)
+        // They stand below each other at the edge, in line with the names.
+        if (piece.steps.any { ais(it).isNotEmpty() }) Logos(piece.steps, Modifier.offset(y = beside(MaterialTheme.typography.titleMediumEmphasized, 16.dp)))
+    }
+    // That it goes on for days says more than how many steps today had.
+    val began = dayOf(piece.whole.start).takeIf { it < dayOf(piece.start) }?.let { "since ${it.brief()}" }
+    Quiet(about(at, (began ?: "${piece.moves.size} steps".takeIf { piece.moves.size > 1 })?.replace(' ', '\u00A0')))
 }
 
-/** What a closed piece of work says: when it was, and with which AIs. */
+/** Whether the steps of a piece of work differ in who took part. If they don't, it is enough to say it once beside its name. */
 @Composable
-fun Brief(piece: Piece, at: String = span(piece.start, piece.end)) = Column(Modifier.fillMaxWidth()) {
-    Text(piece.name, style = MaterialTheme.typography.titleMediumEmphasized)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        Quiet(about(at, if (piece.steps.size > 1) "${piece.steps.size}\u00A0steps" else ""))
-        Logos(piece.steps)
-    }
-}
+fun differs(piece: Piece) = piece.moves.map { step -> step.entries.flatMap { ais(it) }.map { it.name }.toSet() }.distinct().size > 1
 
 /** The AIs that took part in some steps. */
 @Composable
-fun Logos(steps: List<Entry>) = Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+fun Logos(steps: List<Entry>, modifier: Modifier = Modifier) = Row(modifier, Arrangement.spacedBy(4.dp)) {
     for (ai in steps.flatMap { ais(it) }.distinctBy { it.name }) Symbol(ai.logo, ai.name, size = 16.dp, tint = ai.color)
 }
 
 /** What an open one says: where it stands, its steps from the newest to the oldest, and where the rest of it is. The steps appear one after the other while [f] goes to 1. */
 @Composable
-private fun Whole(piece: Piece, rows: Rows, now: Boolean, bare: Boolean, f: () -> Float) = Column(Modifier.fillMaxWidth()) {
+private fun Whole(piece: Piece, rows: Rows, now: Boolean, modifier: Modifier, f: () -> Float) = Column(modifier.fillMaxWidth()) {
     val type = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
     val today = dayOf(clock())
     val day = dayOf(piece.start)
     val rest = piece.whole.steps.size > piece.steps.size
-    Column(if (piece.said == null) Modifier else Modifier.branch(from = 51.dp, f = f)) {
-        Text(piece.name, style = type.titleLargeEmphasized)
+    val differs = differs(piece)
+    Column(if (piece.said == null) Modifier else Modifier.branch(from = 27.dp + beside(type.titleLargeEmphasized, 0.dp), f = f)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(piece.name, Modifier.weight(1f), style = type.titleLargeEmphasized)
+            if (!differs && piece.steps.any { ais(it).isNotEmpty() }) Logos(piece.steps, Modifier.offset(y = beside(type.titleLargeEmphasized, 16.dp)))
+        }
         Text(buildAnnotatedString {
             if (now) {
                 withStyle(SpanStyle(colors.primary, fontWeight = FontWeight.Bold)) { append("Now") }
@@ -237,12 +284,12 @@ private fun Whole(piece: Piece, rows: Rows, now: Boolean, bare: Boolean, f: () -
         return@Column
     }
     val all = "${piece.line}+"
-    val steps = if (piece.steps.size < 6 || all in rows.open.value) piece.steps else piece.steps.take(4)
-    val hidden = piece.steps.size - steps.size
+    val steps = if (piece.moves.size < 6 || all in rows.open.value) piece.moves else piece.moves.take(4)
+    val hidden = piece.moves.size - steps.size
     fun part(i: Int): () -> Float = { (f() * (steps.size + 2) - i - 1).coerceIn(0f, 1f) }
     steps.forEachIndexed { i, step ->
         val f = part(i)
-        Step(step, rows, Modifier.branch(end = hidden == 0 && i == steps.lastIndex, f = f).graphicsLayer { alpha = f(); translationY = (f() - 1f) * 8.dp.toPx() })
+        Step(step, rows, Modifier.branch(end = hidden == 0 && i == steps.lastIndex, f = f).graphicsLayer { alpha = f(); translationY = (f() - 1f) * 8.dp.toPx() }, who = differs)
     }
     if (hidden > 0) Row(
         Modifier.branch(end = true, f = part(steps.size)).wider(8.dp).clip(RoundedCornerShape(14.dp)).clickable { rows.turn(all) }.padding(horizontal = 8.dp).heightIn(min = 44.dp),
@@ -261,9 +308,9 @@ fun More(text: String, act: () -> Unit) = Row(
     Symbol(R.drawable.ic_chevron_right, size = 20.dp)
 }
 
-/** A step of an open piece of work. What was seen or done in it unfolds below. [at] says when it was. */
+/** A step of an open piece of work. What was seen or done in it unfolds below, one recording after the other. [at] says when it was, and [who] whether to show which AIs took part. */
 @Composable
-fun Step(step: Entry, rows: Rows, modifier: Modifier = Modifier, at: String = span(step.start)) {
+fun Step(step: Move, rows: Rows, modifier: Modifier = Modifier, at: String = span(step.start), who: Boolean = true) {
     val type = MaterialTheme.typography
     val open = step.key in rows.open.value
     Column(
@@ -271,14 +318,16 @@ fun Step(step: Entry, rows: Rows, modifier: Modifier = Modifier, at: String = sp
             .clickable(onClickLabel = if (open) "Show less" else "Show more") { rows.turn(step.key) }.padding(8.dp, BEND - 10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-            Text(step.title, Modifier.weight(1f), style = type.labelLargeEmphasized)
-            for (ai in ais(step).take(2)) Symbol(ai.logo, ai.name, Modifier.offset(y = beside(type.bodyMedium, 16.dp)), 16.dp, ai.color)
+            Text(step.name, Modifier.weight(1f), style = type.labelLargeEmphasized)
+            if (who) for (ai in step.entries.flatMap { ais(it) }.distinctBy { it.name }.take(2)) Symbol(ai.logo, ai.name, Modifier.offset(y = beside(type.bodyMedium, 16.dp)), 16.dp, ai.color)
             Quiet(at)
         }
         Grow(open, Modifier.fillMaxWidth()) {
-            if (it) Column(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(4.dp)) {
-                if (step.summary.isNotEmpty()) Text(step.summary, style = type.bodyMedium)
-                Quiet(where(step, rows))
+            if (it) Column(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(12.dp)) {
+                for (entry in step.entries) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+                    Text(entry.summary.ifEmpty { entry.title }, style = type.bodyMedium)
+                    Quiet(if (step.entries.size > 1) about(span(entry.start), where(entry, rows)) else where(entry, rows))
+                }
             } else Spacer(Modifier.fillMaxWidth())
         }
     }
@@ -337,6 +386,11 @@ private fun Idle(seconds: Long) = Row(Modifier.heightIn(min = 40.dp), Arrangemen
     Text("Idle · ${duration(seconds)}", color = MaterialTheme.extra.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
+/** Only this part of something shows. */
+private class Part(val area: Rect, val corner: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = Outline.Rounded(RoundRect(area, CornerRadius(corner)))
+}
+
 /** A month to pick a day from. It grows out of the title of the timeline and shrinks back into it. Days without entries cannot be chosen. */
 @Composable
 fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
@@ -349,7 +403,9 @@ fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
     val month = month(months.currentPage)
     Ticks { months.currentPage }
     var open by remember { mutableStateOf(false) }
-    val f by animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "days") { if (!open) close() }
+    // Read only while it is laid out and drawn, so that nothing is put together again while it grows.
+    val grown = animateFloatAsState(if (open) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "days") { if (!open) close() }
+    fun late() = (grown.value * 1.5f - 0.5f).coerceIn(0f, 1f)
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(Unit) {
         open = true
@@ -372,11 +428,22 @@ fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
         val place = months.place
         val high = minOf(144.dp + 48.dp * lerp(weeks(floor(place).toInt()).toFloat(), weeks(ceil(place).toInt()).toFloat(), place - floor(place)), maxHeight - top - 4.dp)
         Box(
-            Modifier.padding(start = side - 8.dp).offset(y = top + lerp(4.dp, -4.dp, f)).size(lerp(220.dp, wide, f), lerp(48.dp, high, f)).graphicsLayer { alpha = (f * 5f).coerceIn(0f, 1f) }
-                .glass(RoundedCornerShape(lerp(16.dp, 31.dp, f)), extra.sheet, 40.dp, Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp))).pointerInput(Unit) {},
+            Modifier.padding(start = side - 8.dp).offset(y = top - 4.dp).size(wide, high).graphicsLayer {
+                // The glass has its full size at once, and more and more of it shows.
+                val f = grown.value
+                alpha = (f * 5f).coerceIn(0f, 1f)
+                shape = Part(Rect(Offset(0f, lerp(8.dp, 0.dp, f).toPx()), Size(lerp(220.dp, wide, f).toPx(), lerp(48.dp, high, f).toPx())), lerp(16.dp, 31.dp, f).toPx())
+                clip = true
+                scaleX = 1f + (f - 1f).coerceAtLeast(0f)
+                scaleY = scaleX
+                transformOrigin = TransformOrigin(0f, 0f)
+                shadowElevation = 18.dp.toPx()
+                ambientShadowColor = Color.Black.copy(alpha = 0.6f)
+                spotShadowColor = Color.Black.copy(alpha = 0.45f)
+            }.glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp).pointerInput(Unit) {},
         ) {
             HorizontalPager(
-                months, Modifier.padding(top = 92.dp).wrapContentWidth(Alignment.Start, unbounded = true).width(wide).graphicsLayer { alpha = (f * 1.5f - 0.5f).coerceIn(0f, 1f) },
+                months, Modifier.padding(top = 92.dp).wrapContentWidth(Alignment.Start, unbounded = true).width(wide).graphicsLayer { alpha = late() },
                 verticalAlignment = Alignment.Top, flingBehavior = months.fling(),
             ) { page ->
                 val month = month(page)
@@ -403,8 +470,15 @@ fun Days(lines: List<Line>, list: LazyListState, side: Dp, close: () -> Unit) {
                 }
             }
         }
-        Header(month.name(), "${month.year}", Modifier.padding(top = top), side, { list.fold(far) * (1f - f).coerceIn(0f, 1f) }, { open = false }, "Close", 180f * f) {
-            Row(Modifier.padding(end = 4.dp).graphicsLayer { alpha = (f * 1.5f - 0.5f).coerceIn(0f, 1f) }, Arrangement.spacedBy(2.dp)) {
+        // The button for the menu turns into a cross.
+        Round(R.drawable.ic_close, "Close", Modifier.padding(start = side, top = top + 6.dp).graphicsLayer { alpha = late(); rotationZ = -90f * (1f - late()) }) { open = false }
+        Header(month.name(), "${month.year}", Modifier.padding(top = top), side, { list.fold(far) * (1f - grown.value).coerceIn(0f, 1f) }, { open = false }, "Close", { 180f * grown.value }) {
+            Row(Modifier.layout { row, space ->
+                // The title makes room for them little by little.
+                val all = row.measure(space)
+                val wide = (all.width * late()).roundToInt()
+                layout(wide, all.height) { all.place(wide - all.width, 0) }
+            }.graphicsLayer { alpha = late() }.padding(end = 4.dp), Arrangement.spacedBy(2.dp)) {
                 @Composable
                 fun Step(by: Int, says: String, shape: Shape, on: Boolean) = Box(
                     Modifier.size(44.dp).clip(shape).pressable(8.dp, 16.dp, extra.card, colors.surfaceContainerHighest, on = on) { work.launch { months.glide(months.targetPage + by) } }, Alignment.Center,

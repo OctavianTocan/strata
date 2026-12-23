@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,13 +33,18 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -172,6 +179,9 @@ fun Modifier.pressable(round: Dp, tight: Dp, fill: Color, deep: Color, rim: Bool
     return clip(shape).background(back).then(if (rim) Modifier.border(1.dp, MaterialTheme.extra.rim, shape) else Modifier).clickable(touch, null, on, label, Role.Button, onClick = act)
 }
 
+/** Lists put their rows together a whole screen ahead, also before they move, so that a quick swipe never has to wait for one. */
+val Ahead = LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f, isNonScrollCachingEnabled = true)
+
 /** Fades a row in and out. Its place follows the rows above at once, or it would lie over a text that unfolds there. */
 fun LazyItemScope.arriving() = Modifier.animateItem(swift(), null, swift())
 
@@ -187,6 +197,9 @@ fun Modifier.card(shape: Shape = RoundedCornerShape(20.dp)): Modifier {
 class Under(val layer: GraphicsLayer, val moves: () -> Any) {
     var page: LayoutCoordinates? = null
 
+    /** How often the picture was taken. */
+    var taken = 0
+
     /** How far each open drawer is up, from 0 to 1. */
     val drawers = mutableStateListOf<() -> Float>()
     val up get() = drawers.maxOfOrNull { it() } ?: 0f
@@ -195,6 +208,7 @@ val LocalUnder = staticCompositionLocalOf<Under> { error("nothing is recorded") 
 
 fun Modifier.recorded(under: Under) = onPlaced { under.page = it }.drawWithContent {
     under.layer.record { this@drawWithContent.drawContent() }
+    under.taken++
     drawLayer(under.layer)
 }
 
@@ -224,29 +238,57 @@ half4 main(float2 p) {
 }
 """
 
+/** How many times smaller a picture is that is far out of focus. Nothing in it has details any more, so nobody can tell. */
+private const val ROUGH = 8
+
+/** A [shadow] for something that grows and shrinks. The graphics chip makes it soft in a small picture, where the usual way works it out again for every size. */
+@Composable
+private fun Modifier.shade(shape: RoundedCornerShape, shadow: Shadow): Modifier {
+    val soft = rememberGraphicsLayer()
+    return drawBehind {
+        val far = shadow.radius.toPx() * 2
+        val whole = size
+        val corner = CornerRadius(shape.topStart.toPx(size, this))
+        soft.renderEffect = BlurEffect(shadow.radius.toPx() / ROUGH, shadow.radius.toPx() / ROUGH, TileMode.Decal)
+        soft.record(IntSize(((size.width + far * 2) / ROUGH).toInt() + 1, ((size.height + far * 2) / ROUGH).toInt() + 1)) {
+            scale(1f / ROUGH, Offset.Zero) { drawRoundRect(shadow.color, Offset(far, far), whole, corner) }
+        }
+        translate(shadow.offset.x.toPx() - far, shadow.offset.y.toPx() - far) { scale(ROUGH.toFloat(), Offset.Zero) { drawLayer(soft) } }
+    }
+}
+
 /** Real glass: the screen below shines through softly, under a [tint]. [dim] darkens it first, like the shade behind a drawer. Glass with a [depth] bends what is below at its edge. */
 @Composable
-fun Modifier.glass(shape: RoundedCornerShape, tint: Color, blur: Dp, shadow: Shadow, dim: Color = Color.Transparent, depth: Dp = 0.dp): Modifier {
+fun Modifier.glass(shape: RoundedCornerShape, tint: Color, blur: Dp, shadow: Shadow? = null, dim: Color = Color.Transparent, depth: Dp = 0.dp): Modifier {
     val under = LocalUnder.current
     val lens = remember { RuntimeShader(LENS) }
+    val soft = rememberGraphicsLayer()
+    val seen = remember { arrayOf<Any?>(null) }
     var place by remember { mutableStateOf(Offset.Zero) }
-    return dropShadow(shape, shadow).clip(shape).onGloballyPositioned { here -> under.page?.takeIf { it.isAttached }?.let { place = it.localPositionOf(here) } }.drawWithCache {
-        val soft = obtainGraphicsLayer()
+    val below = if (depth > 0.dp) Modifier.drawWithCache {
+        lens.setFloatUniform("area", size.width, size.height)
+        lens.setFloatUniform("corner", shape.topStart.toPx(size, this))
+        lens.setFloatUniform("depth", depth.toPx())
         val blurred = RenderEffect.createBlurEffect(blur.toPx(), blur.toPx(), Shader.TileMode.CLAMP)
-        soft.renderEffect = (if (depth == 0.dp) blurred else {
-            lens.setFloatUniform("area", size.width, size.height)
-            lens.setFloatUniform("corner", shape.topStart.toPx(size, this))
-            lens.setFloatUniform("depth", depth.toPx())
-            RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(lens, "under"), blurred)
-        }).asComposeRenderEffect()
+        soft.renderEffect = RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(lens, "under"), blurred).asComposeRenderEffect()
         onDrawBehind {
             under.moves()
             soft.record { translate(-place.x, -place.y) { drawLayer(under.layer) } }
             drawLayer(soft)
-            drawRect(dim)
-            drawRect(tint)
         }
-    }.border(1.dp, MaterialTheme.extra.rim, shape)
+    } else Modifier.drawBehind {
+        // The whole screen is put out of focus once, however the glass moves or grows over it.
+        val now = under.moves() to under.taken
+        if (now != seen[0]) {
+            seen[0] = now
+            soft.renderEffect = BlurEffect(blur.toPx() / ROUGH, blur.toPx() / ROUGH, TileMode.Clamp)
+            soft.record(IntSize(under.layer.size.width / ROUGH + 1, under.layer.size.height / ROUGH + 1)) { scale(1f / ROUGH, Offset.Zero) { drawLayer(under.layer) } }
+        }
+        translate(-place.x, -place.y) { scale(ROUGH.toFloat(), Offset.Zero) { drawLayer(soft) } }
+    }
+    return (if (shadow == null) this else shade(shape, shadow)).clip(shape)
+        .onGloballyPositioned { here -> under.page?.takeIf { it.isAttached }?.let { place = it.localPositionOf(here) } }
+        .then(below).background(dim).background(tint).border(1.dp, MaterialTheme.extra.rim, shape)
 }
 
 /** Acts only after the finger rested on it for a moment, which fills it. Lifting the finger earlier empties it again. */

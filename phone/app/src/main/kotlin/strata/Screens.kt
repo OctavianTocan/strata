@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,6 +54,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -77,6 +81,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -100,12 +105,17 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
 
 @Composable
 private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) {
-    var sidebar by rememberSaveable { mutableStateOf(false) }
+    var words by rememberSaveable { mutableStateOf(false) }
     var days by rememberSaveable { mutableStateOf(false) }
     var scan by rememberSaveable { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<Code?>(null) }
     // The project that the person changes right now.
     var change by rememberSaveable { mutableStateOf<String?>(null) }
+    // What the person picked, whether they choose where it goes, and whether they describe a new project.
+    val picked = remember { Picked() }
+    var goal by rememberSaveable { mutableStateOf(false) }
+    var fresh by rememberSaveable { mutableStateOf(false) }
+    var reach by rememberSaveable { mutableStateOf(Reach.Week) }
     // The piece of work that travels from Home to the timeline right now, whether it has left, how far it is, and everything that is open.
     var aim by remember { mutableStateOf<String?>(null) }
     var left by remember { mutableStateOf(false) }
@@ -116,8 +126,13 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
     var button by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val time = clock()
     val today = dayOf(time)
-    val known = app.store.read { Known(hosts(), Record(entries(), works(), labels()), wish()) }
+    val known = app.store.read { Known(hosts(), record(), wish()) }
     val record = known?.record
+    val painted = remember { HashSet<String>() }
+    LaunchedEffect(record) {
+        val new = record?.painted.orEmpty().filter { painted.add(it.project) }
+        if (new.isNotEmpty()) thread { app.store.label(*new.toTypedArray()) }
+    }
     val now = record?.current(time)
     val lines = remember(record, today, now) { record?.let { all -> schedule(if (all.days.any { it.day == today }) all.days else listOf(Day(today)) + all.days, YearMonth.from(today), now) } }
     val screen = when {
@@ -133,18 +148,27 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
     fun along() = if (over) gone.value else pages.place
     val here by remember { derivedStateOf { if (left) 1 else pages.currentPage } }
     val work = rememberCoroutineScope()
+    // The sidebar waits to the left of everything.
+    val wide = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.width.toDp() * 0.87f).coerceAtMost(360.dp) }
+    // Quick and without a bounce, because it ends at the edge of the screen.
+    val swing = spring<Float>(stiffness = 700f)
+    val shelf = rememberSaveable(saver = Saver<Shelf, Boolean>({ it.there }, { Shelf(work, swing, it) })) { Shelf(work, swing) }
+    shelf.far = with(LocalDensity.current) { wide.toPx() }
     Ticks { here }
 
     val home = rememberLazyListState()
     val schedule = rememberLazyListState()
     val projects = rememberLazyListState()
     val places = remember { listOf(
-        Place("Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled, home), Place("Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, schedule),
-        Place("Projects", "Top", R.drawable.ic_stacks, R.drawable.ic_stacks_filled, projects),
+        Spot("Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled, home), Spot("Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, schedule),
+        Spot("Projects", "Top", R.drawable.ic_stacks, R.drawable.ic_stacks_filled, projects),
     ) }
     val reading = with(LocalDensity.current) { 10.dp.toPx() }.let { remember { Reading(it) } }
     val small by remember { derivedStateOf { reading.on && (pile.top?.list ?: places[here].list).firstVisibleItemIndex > 0 } }
-    LaunchedEffect(here, pile.count) { reading.on = false }
+    LaunchedEffect(here, pile.count) {
+        reading.on = false
+        picked.all.clear()
+    }
     fun go(page: Int) = work.launch {
         reading.on = false
         snapshotFlow { over }.first { !it }
@@ -154,6 +178,7 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
         if (covered) pile.clear()
     }
     fun visit(project: Project) { work.launch { pile.open("p${project.key}") } }
+    fun computers() { work.launch { pile.open("c") } }
     val rows = remember(known) { Rows(open, known?.hosts.orEmpty().associate { it.id to it.name }, { work.launch { pile.open("w${it.id}") } }, ::visit) }
     BackHandler(screen == Screen.App && here > 0) { go(0) }
     // The page on top follows the finger that goes back.
@@ -166,6 +191,7 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
             throw stopped
         }
     }
+    BackHandler(picked.all.isNotEmpty()) { picked.all.clear() }
     // Lines stay short enough to read on a wide screen.
     val side = with(LocalDensity.current) { ((LocalWindowInfo.current.containerSize.width.toDp() - 640.dp) / 2).coerceAtLeast(16.dp) }
     val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -173,7 +199,7 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
     val under = remember { Under(layer) { listOf((places.map { it.list } + pile.pages.map { it.list }).map { it.firstVisibleItemIndex to it.firstVisibleItemScrollOffset }, pages.place, gone.value, pile.depth.value) } }
     CompositionLocalProvider(LocalUnder provides under) {
         val brought by app.updates.brought.collectAsState()
-        val covered = sidebar || change != null || days || scan || scanned != null || offered != null || brought.isNotEmpty()
+        val covered = shelf.there || words || change != null || goal || fresh || days || scan || scanned != null || offered != null || brought.isNotEmpty()
         val scrim = MaterialTheme.extra.scrim
         val back = MaterialTheme.colorScheme.background
         // The whole page steps back a little while a drawer comes up, as far as the drawer is up.
@@ -183,6 +209,8 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
             scaleY = scaleX
             clip = up > 0f
             shape = RoundedCornerShape(31.dp * up)
+            // Meanwhile it is one still picture. Otherwise every letter on it would be drawn anew in every size on the way.
+            compositingStrategy = if (up > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
         }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier).nestedScroll(reading)) {
             Box(Modifier.fillMaxSize().recorded(under).background(back)) {
                 if (screen != null) LaunchedEffect(Unit) { ready() }
@@ -193,25 +221,25 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
                     val month by remember(lines) { derivedStateOf { YearMonth.from(lines.dayAt(schedule.firstVisibleItemIndex - 1) ?: LocalDate.now()) } }
                     val motion = MaterialTheme.motionScheme
                     val edge = with(LocalDensity.current) { 8.dp.roundToPx() }
-                    val week = remember(record, today) { week(record.pieces.filter { it.project != null }, today) }
+                    val total = remember(record, today, reach) { reach.total(since(record.pieces.filter { it.project != null }, reach.from(today))) }
                     val faces = listOf(
                         Face(today.weekday(), today.dated(), home, brief = today.brief()), Face(month.name(), "${month.year}", schedule, month.year * 12 + month.monthValue, days) { days = true },
-                        Face("Projects", if (week > 0) "${duration(week)} this week" else "Nothing this week", projects),
+                        Face("Projects", total, projects, brief = ""),
                     )
                     pile.Layers({
-                        Page(faces, here, side, ::along, { Round(R.drawable.ic_tune, "Your words and computers", Modifier.onGloballyPositioned { button = it }, sidebar || added != null) { sidebar = true } }) {
+                        Page(faces, here, side, ::along, { Round(R.drawable.ic_menu, "Menu", Modifier.onGloballyPositioned { button = it }, shelf.there || added != null) { shelf.open() } }) {
                             SharedTransitionLayout {
                                 // A piece of work travels between its place on Home and its place on the timeline.
                                 @Composable
-                                fun trip(at: Boolean, away: EnterExitState): Trip = { id, shape ->
+                                fun trip(page: Int, away: EnterExitState): Trip = remember(motion) { { id, shape ->
                                     if (id != aim) Modifier else {
-                                        val stay = updateTransition(if (at) EnterExitState.Visible else away, "trip")
+                                        val stay = updateTransition(if (here == page) EnterExitState.Visible else away, "trip")
                                         Modifier.sharedBounds(
                                             rememberSharedContentState(id), remember(stay) { object : AnimatedVisibilityScope { override val transition = stay } }, fadeIn(swift()), fadeOut(swift()), { _, _ -> motion.defaultSpatialSpec() },
                                             SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopStart), clipInOverlayDuringTransition = OverlayClip(shape),
                                         )
                                     }
-                                }
+                                } }
                                 fun show(piece: Piece) {
                                     if (over) return
                                     val row = lines.indexOfFirst { it is Line.Work && it.piece.line == piece.line }
@@ -233,14 +261,18 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
                                         left = false
                                     }
                                 }
-                                HorizontalPager(pages, Modifier.fillMaxSize(), pageSpacing = GAP, beyondViewportPageCount = 1, flingBehavior = pages.fling()) { page ->
+                                // The other two are put together soon after the first shows, so that no swipe has to wait for them.
+                                var near by remember { mutableIntStateOf(0) }
+                                LaunchedEffect(Unit) { repeat(2) { delay(350); near++ } }
+                                HorizontalPager(pages, Modifier.fillMaxSize().nestedScroll(shelf), pageSpacing = GAP, beyondViewportPageCount = near, flingBehavior = pages.fling()) { page ->
                                     Box(Modifier.offset { IntOffset(if (over) ((pages.place - page) * (pages.layoutInfo.pageSize + GAP.toPx())).roundToInt() else 0, 0) }.fillMaxSize().graphicsLayer {
-                                        if (over) alpha = when (page) { 0 -> 1f - gone.value; 1 -> gone.value; else -> 0f }
+                                        // Everything on the two pages fades by itself while they take turns: far less work than two see-through pictures of the whole screen.
+                                        if (over) { alpha = when (page) { 0 -> 1f - gone.value; 1 -> gone.value; else -> 0f }; compositingStrategy = CompositingStrategy.ModulateAlpha }
                                     }.then(if (page == here) Modifier else Modifier.clearAndSetSemantics {})) {
                                         when (page) {
-                                            0 -> Home(app, known, today, home, side, bottom, trip(here == 0, EnterExitState.PostExit), { sidebar = true }, ::visit) { show(it) }
-                                            1 -> if (record.steps.isEmpty()) Empty() else Timeline(lines, rows, schedule, side, bottom, trip(here == 1, EnterExitState.PreEnter))
-                                            else -> Projects(record, projects, side, bottom, ::visit)
+                                            0 -> Home(app, known, today, home, side, bottom, trip(0, EnterExitState.PostExit), ::computers, ::visit) { show(it) }
+                                            1 -> if (record.steps.isEmpty()) Empty() else Timeline(lines, rows, schedule, side, bottom, trip(1, EnterExitState.PreEnter))
+                                            else -> Projects(record, rows, picked, projects, reach, { reach = it }, side, bottom, { gone -> thread { app.store.drop(gone.id) } }, ::visit)
                                         }
                                     }
                                 }
@@ -251,8 +283,12 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
                         val leave: () -> Unit = { work.launch { pile.back() } }
                         val piece = remember(record, id) { if (page.id[0] == 'w') record.pieces.find { it.id == id } else null }
                         val project = if (page.id[0] == 'p') record.project(id) else null
-                        if (piece != null) History(piece, rows, page.list, side, bottom, leave)
-                        else if (project != null) One(project, record, rows, page.list, side, bottom, leave) { change = project.key }
+                        if (page.id == "c") Computers(app, known.hosts, page.list, side, bottom, { scan = true }, leave)
+                        else if (piece != null) History(piece, rows, page.list, side, bottom, leave)
+                        else if (project != null) One(project, record, rows, picked, page.list, side, bottom, leave, {
+                            val labels = record.label(project.key) { copy(pinned = !project.pinned) }
+                            thread { app.store.label(*labels) }
+                        }) { change = project.key }
                         else LaunchedEffect(Unit) { pile.clear() }
                     }
                 }
@@ -261,9 +297,19 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
             val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
             val panel = MaterialTheme.extra.panel
             if (known != null && screen != Screen.Invite) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(buttons * 1.5f).background(Brush.verticalGradient(0f to panel.copy(alpha = 0f), 0.4f to panel.copy(alpha = 0.9f), 1f to panel)))
-            if (screen == Screen.App) Dock(places, here, ::along, small, pile.count > 0, Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) { go(it) }
+            if (screen == Screen.App && record != null) {
+                // What is picked takes the place of the tabs.
+                val picking = picked.all.isNotEmpty() || picked.done != null
+                val foot = Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)
+                Rises(!picking, foot) { Dock(places, here, ::along, { small }, pile.count > 0, Modifier) { go(it) } }
+                Rises(picking, foot) { Tools(app, record, picked, pile.count > 0, Modifier.glass(RoundedCornerShape(32.dp), MaterialTheme.extra.dock, 12.dp, Shadow(18.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 6.dp)), depth = 12.dp)) { goal = true } }
+                Fresh({ small }, Modifier.align(Alignment.BottomEnd).padding(end = side, bottom = below + 60.dp + 20.dp), { if (picking || pile.count > 0) 0f else 1f - abs(along() - 2f).coerceAtMost(1f) }) { fresh = true }
+            }
         }
-        if (sidebar && known != null) Sidebar(app, known.hosts, known.wish, { scan = true }) { sidebar = false }
+        if (shelf.there && record != null) Sidebar(shelf, wide, record, rows, { words = true }, ::computers, { fresh = true }, ::visit) { piece -> work.launch { pile.open("w${piece.id}") } }
+        if (words && known != null) Words(app, known.hosts, known.wish) { words = false }
+        if (goal && record != null) Goal(app, record, picked) { goal = false }
+        if (fresh) New(app) { fresh = false }
         change?.let { name -> record?.project(name)?.let { Change(app, it, record, rows) { change = null } } }
         if (brought.isNotEmpty() && screen == Screen.App) Drawer(app.updates::seen, 20.dp, 24.dp) {
             Text("What's new", Modifier.fillMaxWidth().semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
@@ -274,6 +320,28 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
         (scanned ?: offered)?.let { code -> key(code) { Pair(app, code, agreed = scanned != null, { scan = true }, { added = it }) { scanned = null; answered() } } }
         added?.let { Arrival(it, { button }) { added = null } }
     }
+}
+
+/** What lies at the foot of the screen comes up from below it, and goes down again. */
+@Composable
+private fun Rises(shown: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    val spring = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    AnimatedVisibility(shown, modifier, slideInVertically(spring) { it * 2 }, slideOutVertically(swift()) { it * 2 }) { content() }
+}
+
+/** The one strong button of a page: it starts a project. Only its sign is left while the person reads on, and [near] tells how much of its page is there. */
+@Composable
+private fun Fresh(small: () -> Boolean, modifier: Modifier, near: () -> Float, act: () -> Unit) {
+    val near by rememberUpdatedState(near)
+    val there by remember { derivedStateOf { near() > 0.5f } }
+    val shown = animateFloatAsState(if (there) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "fresh")
+    if (!there && shown.value <= 0f) return
+    SmallExtendedFloatingActionButton({ Text("New project", style = MaterialTheme.typography.titleMediumEmphasized) }, { Symbol(R.drawable.ic_add, null) }, act, modifier.graphicsLayer {
+        alpha = shown.value.coerceIn(0f, 1f)
+        scaleX = 0.6f + 0.4f * shown.value
+        scaleY = scaleX
+        transformOrigin = TransformOrigin(1f, 1f)
+    }, !small(), containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
 }
 
 // The pieces of every screen.
@@ -293,33 +361,41 @@ fun Round(icon: Int, says: String, modifier: Modifier = Modifier, held: Boolean 
     modifier.size(44.dp).pressable(22.dp, 14.dp, MaterialTheme.extra.card, MaterialTheme.colorScheme.surfaceContainerHighest, rim = true, held = held, act = act), Alignment.Center,
 ) { Symbol(icon, says, size = 22.dp, tint = MaterialTheme.colorScheme.onSurface) }
 
-/** The main button of its place. It has no [text] while the phone works, and is then a wave: it flattens into a line, and the line starts to move. */
+/**
+ * The main button of its place. It has no [text] while the phone works. When it is known how far it [got], the button flattens into a line, and the line becomes a wave.
+ * Otherwise it draws together and goes through the shapes of the projects. It is off as long as there is nothing to do.
+ */
 @Composable
-fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: Dp = 56.dp, got: Float? = null, act: () -> Unit) {
+fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: Dp = 56.dp, got: Float? = null, on: Boolean = true, act: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val ink by animateColorAsState(if (on) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f), label = "ink")
     val flat by animateFloatAsState(if (text == null) 1f else 0f, swift(320), label = "flat")
+    val line = got != null
     Box(modifier.fillMaxWidth(), Alignment.Center) {
         if (flat < 1f) Box(
             Modifier.fillMaxWidth().heightIn(min = high).graphicsLayer {
                 clip = flat > 0f
                 shape = GenericShape { size, _ ->
-                    val cut = (size.height - 4.dp.toPx()) / 2 * flat
-                    addRoundRect(RoundRect(0f, cut, size.width, size.height - cut, CornerRadius(size.height / 2)))
+                    val tall = if (line) 4.dp.toPx() else high.toPx() * (LoadingIndicatorDefaults.IndicatorSize / LoadingIndicatorDefaults.ContainerWidth)
+                    val cut = (size.height - tall) / 2 * flat
+                    val side = if (line) 0f else (size.width - tall) / 2 * flat
+                    addRoundRect(RoundRect(side, cut, size.width - side, size.height - cut, CornerRadius(size.height / 2)))
                 }
-            }.pressable(high / 2, if (high < 56.dp) 14.dp else 16.dp, colors.primary, MaterialTheme.extra.deep, on = text != null, act = act).padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center,
+            }.pressable(high / 2, if (high < 56.dp) 14.dp else 16.dp, if (on) colors.primary else colors.onSurface.copy(alpha = 0.1f), MaterialTheme.extra.deep, on = on && text != null, act = act).padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center,
         ) {
             Swap(text, align = Alignment.Center) {
                 if (it != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (icon != null) Symbol(icon, size = 22.dp, tint = colors.onPrimary)
-                    Text(it, color = colors.onPrimary, textAlign = TextAlign.Center, style = if (high < 56.dp) MaterialTheme.typography.titleSmallEmphasized else MaterialTheme.typography.titleMediumEmphasized)
+                    if (icon != null) Symbol(icon, size = 22.dp, tint = ink)
+                    Text(it, color = ink, textAlign = TextAlign.Center, style = if (high < 56.dp) MaterialTheme.typography.titleSmallEmphasized else MaterialTheme.typography.titleMediumEmphasized)
                 }
             }
         } else Box(Modifier.fillMaxWidth().height(high), Alignment.Center) {
+            if (got == null) return@Box LoadingIndicator(Modifier.size(high), colors.primary, shapes)
             var moving by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { moving = true }
             val high by animateFloatAsState(if (moving) 1f else 0f, swift(400), label = "wave")
-            val far by animateFloatAsState(got ?: 1f, WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "far")
-            if (got == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth(), amplitude = high) else LinearWavyProgressIndicator({ far }, Modifier.fillMaxWidth(), amplitude = { high })
+            val far by animateFloatAsState(got, WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "far")
+            LinearWavyProgressIndicator({ far }, Modifier.fillMaxWidth(), amplitude = { high })
         }
     }
 }
@@ -329,10 +405,14 @@ fun Badge(tint: Tint, shape: Shape = RoundedCornerShape(14.dp), content: @Compos
 
 /** The picture of a piece of work or a project. As far as it is [open], it stands in the shape of its project, which turns slowly while the work is [going] on. */
 @Composable
-fun Mark(look: Kind, project: Project?, modifier: Modifier = Modifier, going: Boolean = false, open: Float = 1f, says: String? = project?.name) = Box(modifier, Alignment.Center) {
-    val turn = if (going && open > 0f && ValueAnimator.areAnimatorsEnabled()) rememberInfiniteTransition("turn").animateFloat(0f, 360f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), "turn") else null
-    if (open > 0f) Box(Modifier.matchParentSize().graphicsLayer { alpha = open; rotationZ = turn?.value ?: 0f }.background(look.tint.back, shape(project)))
-    Symbol(look.icon, says, tint = lerp(look.ink, look.tint.on, open))
+fun Mark(look: Kind, project: Project?, modifier: Modifier = Modifier, going: Boolean = false, says: String? = project?.name, open: () -> Float = { 1f }) = Box(modifier, Alignment.Center) {
+    val seen by remember(open) { derivedStateOf { open() > 0f } }
+    val turn = if (going && seen && ValueAnimator.areAnimatorsEnabled()) rememberInfiniteTransition("turn").animateFloat(0f, 360f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), "turn") else null
+    if (seen) Box(Modifier.matchParentSize().graphicsLayer {
+        alpha = open(); rotationZ = turn?.value ?: 0f
+        scaleX = lerp(0.6f, 1f, open()); scaleY = scaleX
+    }.background(look.tint.back, shape(project)))
+    Icon(painterResource(look.icon), { lerp(look.ink, look.tint.on, open()) }, says, Modifier.size(24.dp))
 }
 
 /** The shape of one row in a group of [count]. */
@@ -391,7 +471,7 @@ private class Face(val title: String, val more: String, val list: LazyListState,
  * A header shrinks into one line, exactly as far as its list scrolls. The first thing in every list must leave [travel] free.
  */
 @Composable
-private fun Page(faces: List<Face>, open: Int, side: Dp, along: () -> Float, trail: @Composable () -> Unit, content: @Composable () -> Unit) {
+private fun Page(faces: List<Face>, open: Int, side: Dp, along: () -> Float, lead: @Composable () -> Unit, content: @Composable () -> Unit) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val far = with(LocalDensity.current) { travel.toPx() }
     val panel = MaterialTheme.extra.panel
@@ -407,9 +487,9 @@ private fun Page(faces: List<Face>, open: Int, side: Dp, along: () -> Float, tra
                 alpha = (1f - 2f * abs(off)).coerceAtLeast(0f)
                 translationX = -off * 72.dp.toPx()
             }.then(if (i == open) Modifier else Modifier.clearAndSetSemantics {}), side, { face.list.fold(far) }, face.pick, brief = face.brief, away = face.away, on = i == open, order = face.order,
-        ) { Spacer(Modifier.size(44.dp)) }
+        ) { Spacer(Modifier.size(0.dp, 44.dp)) }
     }
-    Box(Modifier.fillMaxWidth().padding(top = top + 6.dp, end = side), Alignment.TopEnd) { trail() }
+    Box(Modifier.padding(start = side, top = top + 6.dp)) { lead() }
     Box(Modifier.fillMaxSize().padding(top = top + 28.dp + with(LocalDensity.current) { 28.sp.toDp() }).graphicsLayer {
         translationY = far * (1f - fold())
         clip = true
@@ -428,7 +508,7 @@ private fun LazyListState.Settle(far: Float) = LaunchedEffect(this, far) {
 
 /** [fold] goes from 0, where the second line stands below the title, to 1, where both are one line. A tap on the title [does] what [pick] does. */
 @Composable
-fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: Float = 0f, away: Boolean = false, on: Boolean = true, order: Int = 0, brief: String = more, trail: @Composable () -> Unit) {
+fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: () -> Float = { 0f }, away: Boolean = false, on: Boolean = true, order: Int = 0, brief: String = more, trail: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val quiet = if (pick == null) Modifier else Modifier.clearAndSetSemantics {}
@@ -436,25 +516,27 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
     val leads by animateFloatAsState(if (pick == null) 0f else 1f, swift(), label = "leads")
     Layout({
         Box(if (pick == null || !on) Modifier else Modifier.pressable(16.dp, 16.dp, Color.Transparent, colors.onSurface.copy(alpha = 0.1f), label = does, on = !away, act = pick).semantics { contentDescription = "$title $more"; heading() })
-        Swap(title, Modifier.graphicsLayer { val size = lerp(1f, SMALL, fold()); scaleX = size; scaleY = size; transformOrigin = TransformOrigin(0f, 0f); alpha = seen }, order = order) {
+        Swap(title, Modifier.graphicsLayer { alpha = seen }, order = order) {
             Text(it, quiet.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.headlineLargeEmphasized)
         }
         Swap(more, Modifier.graphicsLayer { alpha = seen * (1f - fold() / 0.75f).coerceAtLeast(0f) }) { Text(it, quiet, colors.onSurfaceVariant, maxLines = 1, style = type.bodyLarge) }
         Swap(brief, Modifier.graphicsLayer { alpha = seen * (fold() * 2f - 1f).coerceAtLeast(0f) }.clearAndSetSemantics {}) { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.titleLargeEmphasized) }
-        Symbol(R.drawable.ic_keyboard_arrow_down, size = 28.dp, modifier = Modifier.graphicsLayer { val size = lerp(1f, 24f / 28f, fold()); scaleX = size; scaleY = size; rotationZ = turn; alpha = seen * leads })
+        Symbol(R.drawable.ic_keyboard_arrow_down, size = 28.dp, modifier = Modifier.graphicsLayer { val size = lerp(1f, 24f / 28f, fold()); scaleX = size; scaleY = size; rotationZ = turn(); alpha = seen * leads })
         trail()
     }, modifier) { (area, name, below, beside, arrow, last), space ->
         val f = fold()
-        val size = lerp(1f, SMALL, f)
-        val x = (side + 4.dp * (1f - f)).toPx()
-        val y = lerp(8.dp, 14.dp, f).toPx()
-        val line = 40.sp.toPx() * size
+        val x = (side + LEAD).toPx()
         val free = Constraints()
         val button = last.measure(free)
         val sign = arrow.measure(free)
         val gap = 4.dp.toPx()
         val end = space.maxWidth - side.toPx() - button.width - 12.dp.toPx() - if (pick == null) 0f else gap + sign.width
-        val first = name.measure(Constraints(maxWidth = (end - (side + 4.dp).toPx()).toInt().coerceAtLeast(0)))
+        // A long title gets smaller before it is cut off.
+        val full = lerp(1f, SMALL, f)
+        val size = minOf(full, (end - x) / name.maxIntrinsicWidth(Constraints.Infinity).coerceAtLeast(1)).coerceAtLeast(0.6f)
+        val line = 40.sp.toPx() * size
+        val y = lerp(8.dp, 14.dp, f).toPx() + 40.sp.toPx() * (full - size) / 2
+        val first = name.measure(Constraints(maxWidth = ((end - x) / size).roundToInt().coerceAtLeast(0)))
         val second = below.measure(Constraints(maxWidth = (end - x).toInt().coerceAtLeast(0)))
         val after = x + first.width * size + 6.dp.toPx()
         // The second line joins the title only if all of it fits.
@@ -465,15 +547,22 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
         val press = area.measure(if (pick == null) Constraints.fixed(0, 0) else Constraints.fixed((tip + sign.width + 2 * reach - x).toInt(), (line + lerp(8.dp, 20.dp, f).toPx()).toInt()))
         layout(space.maxWidth, (24.dp + 64.sp.toDp()).roundToPx()) {
             press.place((x - reach).toInt(), 4.dp.roundToPx())
-            first.placeWithLayer(x.toInt(), y.toInt())
+            first.placeWithLayer(x.toInt(), y.toInt()) {
+                scaleX = size
+                scaleY = size
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
             second.place(x.toInt(), (8.dp.toPx() + 40.sp.toPx() - 25.dp.toPx() * f).toInt())
-            if (fits) third.place(after.toInt(), (y + (line - third.height) / 2).toInt())
+            // Both stand on one line, whatever their sizes are.
+            if (fits) third.place(after.toInt(), (y + first[FirstBaseline] * size - third[FirstBaseline]).roundToInt())
             sign.place(tip.toInt(), (y + (line - sign.height) / 2).toInt())
             button.place((space.maxWidth - side.toPx() - button.width).toInt(), 6.dp.roundToPx())
         }
     }
 }
 private const val SMALL = 22f / 32f
+/** The button before a title, and the room between them. */
+private val LEAD = 56.dp
 /** Between two pages, which shows only while they pass by. */
 private val GAP = 16.dp
 private operator fun <T> List<T>.component6() = this[5]
@@ -554,7 +643,7 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
     val projects = remember(record, today) { record.recent.filter { record.of(it)[0].end > from }.take(6) }
     val kinds = remember(record, today) { record.steps.filter { it.start >= from }.groupBy { it.category }.map { it.key to spent(it.value) }.sortedByDescending { it.second } }
     if (recent.isEmpty() && notes.isEmpty() && steps.isEmpty()) return Empty()
-    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = bottom)) {
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = bottom), cacheWindow = Ahead) {
         // Keeps the list at its start when something arrives above.
         item("start") { Spacer(Modifier.height(travel)) }
         item("notes") {
@@ -568,7 +657,7 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
         }
         if (steps.isNotEmpty()) {
             section("Pick up next", true)
-            items(steps.size, { "next $it" }) { Next(steps[it], arriving().padding(start = side + 4.dp, end = side + 4.dp, top = if (it == 0) 0.dp else 20.dp)) }
+            items(steps.size, { "next $it" }) { Next(steps[it], record.project(steps[it].project), arriving().padding(horizontal = side + 4.dp), visit) }
         }
         if (recent.isNotEmpty()) {
             section("Recent", steps.isEmpty())
@@ -584,7 +673,7 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
         }
         if (projects.isNotEmpty()) {
             section("Projects this week")
-            items(projects.size, { "project ${projects[it].key}" }) { i -> Item(projects[i], record, today, arriving().padding(horizontal = side + 4.dp)) { visit(projects[i]) } }
+            items(projects.size, { "project ${projects[it].key}" }) { i -> Item(projects[i], record, from, arriving().padding(horizontal = side + 4.dp)) { visit(projects[i]) } }
         }
         if (kinds.isNotEmpty()) {
             section("Where the week went")
@@ -594,10 +683,18 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
 }
 
 @Composable
-private fun Next(step: Step, modifier: Modifier) = Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(4.dp)) {
-    Text(step.title, style = MaterialTheme.typography.titleMediumEmphasized)
-    if (step.why.isNotEmpty()) Quiet(step.why)
-    if (step.project.isNotEmpty()) Text(step.project, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMediumEmphasized)
+private fun Next(step: Step, project: Project?, modifier: Modifier, visit: (Project) -> Unit) = Row(
+    modifier.fillMaxWidth().wider(8.dp).clip(RoundedCornerShape(16.dp)).clickable(project != null, "Show the project") { visit(project!!) }.padding(8.dp, 10.dp), Arrangement.spacedBy(16.dp),
+) {
+    val look = project?.let { look(it) }
+    val style = MaterialTheme.typography.titleMediumEmphasized
+    Symbol(look?.icon ?: R.drawable.ic_flag, modifier = Modifier.padding(top = beside(style, 24.dp)), tint = look?.ink ?: MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(step.title, style = style)
+        if (step.why.isNotEmpty()) Quiet(step.why)
+        val name = project?.name ?: step.project
+        if (name.isNotEmpty()) Text(name, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMediumEmphasized)
+    }
 }
 
 @Composable

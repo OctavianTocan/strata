@@ -42,7 +42,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Somewhere the dock leads to. Once its [list] has been scrolled, it leads [back] to where that starts. */
-class Place(val name: String, val back: String, val icon: Int, val filled: Int, val list: LazyListState)
+class Spot(val name: String, val back: String, val icon: Int, val filled: Int, val list: LazyListState)
 
 /** Whether the person reads on: from when they scroll further into a list until they scroll back. */
 class Reading(private val far: Float) : NestedScrollConnection {
@@ -61,14 +61,15 @@ private val ICON = 22.dp
 
 /**
  * Leads through the app. One pill lies below the names and goes with the pages, also while a finger moves them.
- * It is [small] while the person reads on, and shows only icons then. Every size in it follows the same few movements, so nothing jumps.
+ * It is small and [calm] while the person reads on, and shows only icons then. Every size in it follows the same few movements, so nothing jumps.
  * While a page lies [over] the places, the open one shows its own name and not the way back to its beginning.
  */
 @Composable
-fun Dock(places: List<Place>, open: Int, along: () -> Float, small: Boolean, over: Boolean, modifier: Modifier, go: (Int) -> Unit) = Snug {
+fun Dock(places: List<Spot>, open: Int, along: () -> Float, calm: () -> Boolean, over: Boolean, modifier: Modifier, go: (Int) -> Unit) = Snug {
     val colors = MaterialTheme.colorScheme
     val extra = MaterialTheme.extra
     val density = LocalDensity.current
+    val small = calm()
     val f = animateFloatAsState(if (small) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "small")
     // Every place shows its name if there is room for all of them, and otherwise only the open one.
     val style = MaterialTheme.typography.labelLargeEmphasized
@@ -103,7 +104,7 @@ fun Dock(places: List<Place>, open: Int, along: () -> Float, small: Boolean, ove
 
 /** Leads to a [place]: [near] tells how much of the pill lies below it, and [share] how much of its name shows. */
 @Composable
-private fun Tab(place: Place, on: Boolean, small: Boolean, over: Boolean, near: () -> Float, share: () -> Float, pad: Dp, go: () -> Unit) {
+private fun Tab(place: Spot, on: Boolean, small: Boolean, over: Boolean, near: () -> Float, share: () -> Float, pad: Dp, go: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val far by remember(place) { derivedStateOf { place.list.firstVisibleItemIndex > 1 } }

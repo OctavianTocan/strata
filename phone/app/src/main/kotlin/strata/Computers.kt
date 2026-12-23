@@ -1,17 +1,16 @@
 package strata
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,27 +26,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.util.lerp
 import kotlin.concurrent.thread
 import kotlin.math.PI
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -93,8 +87,7 @@ fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScop
             Modifier.align(Alignment.TopCenter), sheet, close, dragHandle = null, contentWindowInsets = { WindowInsets() },
             containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp, shadowElevation = 0.dp,
         ) {
-            val glow = Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp))
-            Column(Modifier.onSizeChanged { high = it.height }.statusBarsPadding().imePadding().padding(8.dp).fillMaxWidth().glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, glow, extra.scrim)) {
+            Column(Modifier.onSizeChanged { high = it.height }.statusBarsPadding().imePadding().padding(8.dp).fillMaxWidth().glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, dim = extra.scrim)) {
                 Box(Modifier.padding(top = 12.dp, bottom = gap).align(Alignment.CenterHorizontally).size(32.dp, 4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
                 val below = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(start = side, end = side, bottom = maxOf(28.dp, below + 8.dp)), Arrangement.spacedBy(gap)) {
@@ -105,54 +98,9 @@ fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScop
     }
 }
 
-/** A sheet of glass from the right, beside which the page stays in sight. A swipe to the right, a tap beside it and the back key send it away. */
-@Composable
-fun Side(close: () -> Unit, content: @Composable ColumnScope.(shut: () -> Unit) -> Unit) {
-    val up = remember { Animatable(0f) }
-    val work = rememberCoroutineScope()
-    val extra = MaterialTheme.extra
-    val haptics = LocalHapticFeedback.current
-    val motion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val shut: () -> Unit = { work.launch { up.animateTo(0f, swift()); close() } }
-    val under = LocalUnder.current
-    val seen = remember { { up.value.coerceIn(0f, 1f) } }
-    DisposableEffect(under) {
-        under.drawers += seen
-        onDispose { under.drawers -= seen }
-    }
-    LaunchedEffect(Unit) {
-        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-        up.animateTo(1f, motion)
-    }
-    PredictiveBackHandler { moves ->
-        try {
-            moves.collect { up.snapTo(1f - it.progress * 0.2f) }
-            shut()
-        } catch (stopped: CancellationException) {
-            work.launch { up.animateTo(1f, motion) }
-            throw stopped
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        Scrim("Close", onClick = shut, alpha = seen, color = extra.scrim)
-        val wide = minOf(maxWidth - 32.dp, 420.dp)
-        val far = with(LocalDensity.current) { wide.toPx() }
-        Column(
-            Modifier.align(Alignment.CenterEnd).width(wide).fillMaxHeight().offset { IntOffset(((1f - up.value) * far).roundToInt(), 0) }.statusBarsPadding().imePadding().padding(8.dp)
-                .draggable(rememberDraggableState { move -> work.launch { up.snapTo((up.value - move / far).coerceIn(0f, 1f)) } }, Orientation.Horizontal, onDragStopped = { speed ->
-                    if (speed > 1000f || speed > -300f && up.value < 0.75f) shut() else up.animateTo(1f, motion)
-                })
-                .glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp)), extra.scrim),
-        ) {
-            val below = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, top = 20.dp, end = 12.dp, bottom = maxOf(20.dp, below + 8.dp)), Arrangement.spacedBy(12.dp)) { content(shut) }
-        }
-    }
-}
-
 /** What the person wants the computers to keep in mind when they write. It is saved by itself. */
 @Composable
-private fun Words(app: App, hosts: List<Host>, wish: Wish?) {
+fun Words(app: App, hosts: List<Host>, wish: Wish?, close: () -> Unit) = Drawer(close, 16.dp, 12.dp) { _ ->
     val text = rememberTextFieldState(wish?.text.orEmpty())
     val save = remember { { text.text.trim().toString().let { if (it != app.store.wish()?.text.orEmpty()) app.store.wish(it) } } }
     LaunchedEffect(Unit) { snapshotFlow { text.text.toString() }.drop(1).collectLatest { delay(1500); withContext(Dispatchers.IO) { save() } } }
@@ -168,22 +116,28 @@ private fun Words(app: App, hosts: List<Host>, wish: Wish?) {
     if (old.isNotEmpty()) Quiet("${names(old)} ${if (old.size == 1) "needs" else "need"} a newer Strata first.", Modifier.padding(horizontal = 8.dp))
 }
 
-/** What the person sets once: their own words for the AI, and the computers. */
+/** A page with the computers that this phone knows, and the version of Strata. */
 @Composable
-fun Sidebar(app: App, hosts: List<Host>, wish: Wish?, add: () -> Unit, close: () -> Unit) = Side(close) { shut ->
+fun Computers(app: App, hosts: List<Host>, list: LazyListState, side: Dp, bottom: Dp, add: () -> Unit, back: () -> Unit) = Sheet("Computers", list, side, back) {
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(side, 20.dp, side, bottom), cacheWindow = Ahead) {
+        item { Text("Computers", Modifier.padding(start = 4.dp, bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmallEmphasized) }
+        item { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { Hosts(app, hosts, add) } }
+    }
+}
+
+@Composable
+private fun Hosts(app: App, hosts: List<Host>, add: () -> Unit) {
     val connected by app.link.connected.collectAsState()
     val refused by app.link.refused.collectAsState()
     val colors = MaterialTheme.colorScheme
     val extra = MaterialTheme.extra
     val time = clock()
-    Words(app, hosts, wish)
-    Text("Computers", Modifier.padding(start = 8.dp, top = 16.dp).semantics { heading() }, style = MaterialTheme.typography.titleLargeEmphasized)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         var open by remember { mutableStateOf<String?>(null) }
         hosts.forEachIndexed { i, host ->
             key(host.id) {
                 var gone by remember { mutableStateOf(false) }
-                // Leaves time for second thoughts. Closing the drawer ends it.
+                // Leaves time for second thoughts. Leaving the page ends it.
                 LaunchedEffect(gone) { if (gone) try { delay(5000) } finally { if (gone) thread { app.store.forget(host.id) } } }
                 val here = host.id in connected
                 val turn by animateFloatAsState(if (open == host.id) 180f else 0f, swift(260), label = "chevron")
@@ -216,7 +170,7 @@ fun Sidebar(app: App, hosts: List<Host>, wish: Wish?, add: () -> Unit, close: ()
                 }
             }
         }
-        Bar(hosts.size, hosts.size + 1, 20.dp, extra.card, { add(); shut() }, lead = {
+        Bar(hosts.size, hosts.size + 1, 20.dp, extra.card, add, lead = {
             Badge(Tint(colors.primaryContainer, colors.onPrimaryContainer)) { Symbol(R.drawable.ic_add, tint = colors.onPrimaryContainer) }
         }) { Text("Add a computer", style = MaterialTheme.typography.titleMediumEmphasized) }
     }

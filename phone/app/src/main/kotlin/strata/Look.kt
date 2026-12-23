@@ -25,15 +25,15 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 // The colours, sizes and type below are the variables and styles of the "Strata Design System" file in Figma.
 
@@ -59,30 +59,42 @@ private val dark = darkColorScheme(
     error = Color(0xFFFFB4AB), onError = Color(0xFF690005), errorContainer = Color(0xFF690005), onErrorContainer = Color(0xFFFFDAD6),
 )
 
-/** A soft fill and the colour of what stands on it. */
-class Tint(val back: Color, val on: Color)
-private fun tint(back: Long, on: Long) = Tint(Color(back), Color(on))
+/** A soft fill, the colour of what stands on it, and the strong colour of an icon without a fill. */
+class Tint(val back: Color, val on: Color, val line: Color = on)
+private fun tint(back: Long, on: Long, line: Long) = Tint(Color(back), Color(on), Color(line))
 
 /** What Material has no name for. [deep] is the main colour while it is pressed. The backdrop behind everything is Material's background. */
 class Extra(
     val panel: Color, val card: Color, val muted: Color, val hairline: Color, val rim: Color, val dock: Color, val sheet: Color, val scrim: Color, val lift: Color, val near: Color, val deep: Color,
-    val peach: Tint, val sage: Tint, val plum: Tint, val amber: Tint, val teal: Tint, val stone: Tint,
-)
+    val peach: Tint, val sage: Tint, val plum: Tint, val amber: Tint, val teal: Tint, val sky: Tint, val rose: Tint, val olive: Tint, val berry: Tint, val stone: Tint,
+) {
+    /** The colours that a project can have. */
+    val hues = listOf(peach, sage, plum, amber, teal, sky, rose, olive, berry, stone)
+}
 
 private val lightExtra = Extra(
     panel = Color(0xFFFDFCF9), card = Color.White, muted = Color(0xFF726D65), hairline = Color.White.copy(alpha = 0.86f), rim = Color.White.copy(alpha = 0.90f),
     dock = Color(0xFFE3DBCF).copy(alpha = 0.34f), sheet = Color.White.copy(alpha = 0.74f), scrim = Color.Black.copy(alpha = 0.32f), lift = Color(0xFF38281C).copy(alpha = 0.12f), near = Color(0xFF1C1B18).copy(alpha = 0.07f), deep = Color(0xFF7A3519),
-    peach = tint(0xFFF7E7DC, 0xFF6E2E14), sage = tint(0xFFD4ECCE, 0xFF204523), plum = tint(0xFFEFEAFB, 0xFF3C2A6B), amber = tint(0xFFFCECD5, 0xFF8A5314), teal = tint(0xFFD5EFEA, 0xFF1F635B), stone = tint(0xFFEEECE7, 0xFF5E5951),
+    peach = tint(0xFFF7E7DC, 0xFF6E2E14, 0xFFA6522C), sage = tint(0xFFD4ECCE, 0xFF204523, 0xFF3A7A3F), plum = tint(0xFFEFEAFB, 0xFF3C2A6B, 0xFF6A52B3),
+    amber = tint(0xFFFCECD5, 0xFF8A5314, 0xFF8F6200), teal = tint(0xFFD5EFEA, 0xFF1F635B, 0xFF17766A), sky = tint(0xFFDCEAF9, 0xFF1F4E7E, 0xFF2C6DAE),
+    rose = tint(0xFFFBE4E7, 0xFF932B45, 0xFFB5375A), olive = tint(0xFFECEFCB, 0xFF545C12, 0xFF6A7313), berry = tint(0xFFF7E3F2, 0xFF7B2C69, 0xFF96397F),
+    stone = tint(0xFFEEECE7, 0xFF5E5951, 0xFF6B665E),
 )
 
 private val darkExtra = Extra(
     panel = Color(0xFF1B1B18), card = Color(0xFF2B2824), muted = Color(0xFF9B958C), hairline = Color.White.copy(alpha = 0.14f), rim = Color.White.copy(alpha = 0.26f),
     dock = Color(0xFF45413C).copy(alpha = 0.40f), sheet = Color(0xFF2F2B27).copy(alpha = 0.66f), scrim = Color.Black.copy(alpha = 0.56f), lift = Color.Black.copy(alpha = 0.50f), near = Color.Black.copy(alpha = 0.34f), deep = Color(0xFFC87044),
-    peach = tint(0xFF5C250E, 0xFFF7CEB5), sage = tint(0xFF294426, 0xFFC7ECC3), plum = tint(0xFF3C2A6B, 0xFFDFD4FA), amber = tint(0xFF463228, 0xFFF7CEB5), teal = tint(0xFF17403B, 0xFFBCE9E1), stone = tint(0xFF2B2824, 0xFFACA69D),
+    peach = tint(0xFF5C250E, 0xFFF7CEB5, 0xFFE69870), sage = tint(0xFF294426, 0xFFC7ECC3, 0xFF8CCB8B), plum = tint(0xFF3C2A6B, 0xFFDFD4FA, 0xFFB9A4F0),
+    amber = tint(0xFF4B3510, 0xFFF4D9A2, 0xFFE3B75B), teal = tint(0xFF17403B, 0xFFBCE9E1, 0xFF6FCBBD), sky = tint(0xFF1D3C5A, 0xFFC1DDF8, 0xFF86BDF0),
+    rose = tint(0xFF5B2130, 0xFFFAC9D2, 0xFFF09AAC), olive = tint(0xFF3B4112, 0xFFDEE5A6, 0xFFC3CD6B), berry = tint(0xFF4E2245, 0xFFF3C8E6, 0xFFE19AD0),
+    stone = tint(0xFF38342F, 0xFFCFC8BE, 0xFFB5AFA5),
 )
 
 private val LocalExtra = staticCompositionLocalOf { lightExtra }
 val MaterialTheme.extra: Extra @Composable @ReadOnlyComposable get() = LocalExtra.current
+
+/** Whether the phone counts to 24 hours. Asked once, because every row needs it and the phone looks it up anew each time. */
+private val LocalFull = staticCompositionLocalOf { true }
 
 private val flex = FontFamily(listOf(Normal, Medium, SemiBold, Bold).map { Font(R.font.flex, it, variationSettings = FontVariation.Settings(FontVariation.weight(it.weight))) })
 
@@ -112,6 +124,7 @@ fun Look(content: @Composable () -> Unit) {
         CompositionLocalProvider(
             LocalExtra provides if (night) darkExtra else lightExtra,
             LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+            LocalFull provides DateFormat.is24HourFormat(LocalContext.current),
             LocalIndication provides Press,
             LocalRippleConfiguration provides RippleConfiguration(rippleAlpha = RippleAlpha(0.16f, 0.10f, 0.08f, 0.12f)),
             content = content,
@@ -145,17 +158,17 @@ fun kind(category: String): Kind = MaterialTheme.extra.run {
 @Composable
 @ReadOnlyComposable
 fun look(project: Project): Kind = MaterialTheme.extra.run {
-    val tint = listOf(peach, sage, plum, amber, teal)[project.color % COLORS]
-    Kind(ICONS[project.icon] ?: kind(project.category).icon, tint, if (tint === peach) MaterialTheme.colorScheme.primary else tint.on)
+    val tint = hues[project.color % COLORS]
+    Kind(ICONS[project.icon] ?: kind(project.category).icon, tint, tint.line)
 }
 
 /** A piece of work looks like its project, and grey without one. */
 @Composable
 @ReadOnlyComposable
-fun look(piece: Piece): Kind = piece.project?.let { look(it) } ?: Kind(ICONS[piece.said?.icon] ?: kind(piece.category).icon, MaterialTheme.extra.stone)
+fun look(piece: Piece): Kind = piece.project?.let { look(it) } ?: Kind(kind(piece.category).icon, MaterialTheme.extra.stone)
 
-/** The shapes of the projects, from the first one on. */
-private val shapes by lazy { MaterialShapes.run { listOf(Cookie9Sided, Clover8Leaf, Cookie6Sided, Sunny, Cookie12Sided, Clover4Leaf, Cookie7Sided, SoftBurst, Flower) } }
+/** The shapes that a project can have. */
+val shapes by lazy { MaterialShapes.run { listOf(Cookie9Sided, Clover8Leaf, Cookie6Sided, Sunny, Cookie12Sided, Clover4Leaf, Cookie7Sided, SoftBurst, Flower) } }
 
 @Composable
 fun shape(project: Project?): Shape = if (project == null) CircleShape else shapes[project.number % shapes.size].toShape()
@@ -224,7 +237,7 @@ private val half = words("a")
 @Composable
 fun span(start: Long, end: Long = start): String {
     val (from, to) = listOf(start, end).map { Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()) }
-    val full = DateFormat.is24HourFormat(LocalContext.current)
+    val full = LocalFull.current
     val (a, b) = from.format(half) to to.format(half)
     if (from.format(hours24) == to.format(hours24)) return if (full) from.format(hours24) else "${from.format(hours12)} $a"
     if (full) return "${from.format(hours24)} – ${to.format(hours24)}"

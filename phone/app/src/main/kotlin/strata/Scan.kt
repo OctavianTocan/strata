@@ -31,11 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -88,7 +87,7 @@ fun Scan(found: (Code) -> Unit, close: () -> Unit) {
         }
         if (allowed && !broken) CompositionLocalProvider(LocalUnder provides picture) {
             Box(Modifier.align(Alignment.Center).padding(bottom = 88.dp).size(264.dp).border(3.dp, Color.White, RoundedCornerShape(31.dp)))
-            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp, 28.dp).glass(RoundedCornerShape(22.dp), Color.White.copy(alpha = 0.10f), 36.dp, Shadow(0.dp, Color.Transparent)).padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp, 28.dp).glass(RoundedCornerShape(22.dp), Color.White.copy(alpha = 0.10f), 36.dp).padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Text("Point at the code on your computer", color = Color.White, style = MaterialTheme.typography.titleMediumEmphasized)
             }
         }

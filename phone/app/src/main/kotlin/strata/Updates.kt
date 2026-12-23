@@ -9,6 +9,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,11 +28,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.File
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
-import java.security.MessageDigest
 
 /** What one version brought. Its number counts the minutes since 1970, so it is also its date. */
 class News(val code: Int, val notes: List<String>)
@@ -42,6 +42,9 @@ enum class Phase { Ready, Asking, Loading, Installing, Failed }
 class Updates(private val context: Context) {
     private val kept = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val file = File(context.cacheDir, "update.apk")
+
+    /** Tells Android which code to compile while it installs. An update works without it as well, but the new version moves less smoothly at first. */
+    private val hints = File(context.cacheDir, "update.dm")
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val one = Mutex()
 
@@ -83,18 +86,22 @@ class Updates(private val context: Context) {
         val new = said.newer()
         kept.edit().putString("offer", raw).apply()
         state.update { if (new == null) null else it?.copy(code = new.code, news = new.news) ?: new }
-        if (new == null) { file.delete(); return }
-        if (!here()) open(said.getString("file")).inputStream.use { from ->
-            file.outputStream().use { to ->
-                val part = ByteArray(65536)
-                var size = 0L
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val n = from.read(part)
-                    if (n < 0) break
-                    to.write(part, 0, n)
-                    size += n
-                    state.update { it?.copy(got = size.toFloat() / said.getLong("size")) }
+        if (new == null) { file.delete(); hints.delete(); return }
+        if (!here()) {
+            val name = said.getString("file")
+            try { open(name.replace(".apk", ".dm")).inputStream.use { from -> hints.outputStream().use { from.copyTo(it) } } } catch (_: IOException) { hints.delete() }
+            open(name).inputStream.use { from ->
+                file.outputStream().use { to ->
+                    val part = ByteArray(65536)
+                    var size = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = from.read(part)
+                        if (n < 0) break
+                        to.write(part, 0, n)
+                        size += n
+                        state.update { it?.copy(got = size.toFloat() / said.getLong("size")) }
+                    }
                 }
             }
             if (!here()) throw IOException("the download is damaged")
@@ -154,7 +161,9 @@ class Updates(private val context: Context) {
                 }
                 session = installer.createSession(params)
                 installer.openSession(session).use { new ->
-                    new.openWrite("strata.apk", 0, file.length()).use { to -> file.inputStream().use { it.copyTo(to) }; new.fsync(to) }
+                    fun put(from: File, name: String) = new.openWrite(name, 0, from.length()).use { to -> from.inputStream().use { it.copyTo(to) }; new.fsync(to) }
+                    put(file, "strata.apk")
+                    if (hints.exists()) put(hints, "strata.dm")
                     val back = Intent(context, Installed::class.java)
                     new.commit(PendingIntent.getBroadcast(context, 0, back, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE).intentSender)
                 }
@@ -162,10 +171,13 @@ class Updates(private val context: Context) {
                 throw e
             } catch (e: Exception) {
                 Log.w("strata", "install: ${e.message}")
-                phase(Phase.Failed)
+                failed()
             }
         }
     }
+
+    /** Tries once more without the hints, in case they were the reason. */
+    fun failed() { if (hints.delete()) install() else state.update { it?.copy(phase = Phase.Failed) } }
 }
 
 /** Android's answer to an installation. When it went well, the app has closed, and Android does not let it open again by itself. */
@@ -186,7 +198,7 @@ class Installed : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> phase(Phase.Ready)
             else -> {
                 Log.w("strata", "install: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
-                phase(Phase.Failed)
+                app.updates.failed()
             }
         }
     }

@@ -7,14 +7,14 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import computer.iroh.*
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.IOException
 
 private val PROTOCOL = "strata/1".toByteArray()
 
@@ -111,8 +111,8 @@ class Link(private val context: Context, private val store: Store) {
         live = true
         try {
             syncing?.cancelAndJoin()
-            // What the phone says is said once, at the start. So a new wish starts again, and so does a computer that only now listens.
-            val hosts = store.version.map { store.hosts().map { Triple(it.id, it.relay, if (it.listens) store.wish() else null) } }
+            // What the phone says is said once, at the start. So a new wish or project starts again, and so does a computer that only now listens.
+            val hosts = store.version.map { store.hosts().map { Triple(it.id, it.relay, if (it.listens) store.wish() to store.wanted() else null) } }
             // An open connection notices a new network only after half a minute, so every change starts again at once.
             combine(networks(), hosts, pairing, ::Triple).distinctUntilChanged().collectLatest { (network, hosts, pairing) ->
                 while (network != null && hosts.isNotEmpty() && !pairing) {
