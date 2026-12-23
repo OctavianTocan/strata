@@ -294,19 +294,20 @@ fun Projects(record: Record, rows: Rows, picked: Picked, list: LazyListState, re
         val (lately, before) = others.partition { record.of(it)[0].end > from }
         listOf("Pinned" to pinned, reach.title to lately, "Earlier" to before, "Hidden" to away).filter { it.second.isNotEmpty() }
     }
+    val ground = MaterialTheme.extra.panel
     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = side, end = side, bottom = bottom), cacheWindow = Ahead) {
         // Keeps the list at its start when a project comes first.
         item("start") { Spacer(Modifier.height(travel + 8.dp)) }
         if (record.recent.isEmpty()) item("none") {
             Text("Projects show up here by themselves once your computers know what you work on.", Modifier.padding(top = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         } else item("reach") { Reaches(reach, turn) }
-        items(record.asked, { "asked ${it.first.id}" }) { (wanted, name) -> Asked(name.ifEmpty { wanted.about }, arriving()) { drop(wanted) } }
+        items(record.asked, { "asked ${it.first.id}" }) { (wanted, name) -> Asked(name.ifEmpty { wanted.about }, gliding(ground)) { drop(wanted) } }
         for ((name, projects) in groups) {
             // The first groups are open until somebody folds them, the others the other way round.
             val open = ("group $name" in rows.open.value) != (name != "Earlier" && name != "Hidden")
-            item("group $name") { Fold(name, projects.size, open, arriving().padding(top = 8.dp)) { rows.turn("group $name") } }
+            item("group $name") { Fold(name, projects.size, open, gliding(ground).padding(top = 8.dp)) { rows.turn("group $name") } }
             if (open) items(projects, { it.key }) { project ->
-                Item(project, record, from, arriving(), project.key in picked.all, { picked.turn(project.key) }) { if (picked.all.isEmpty()) show(project) else picked.turn(project.key) }
+                Item(project, record, from, gliding(ground), project.key in picked.all, { picked.turn(project.key) }) { if (picked.all.isEmpty()) show(project) else picked.turn(project.key) }
             }
         }
     }

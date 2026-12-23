@@ -183,22 +183,22 @@ fun Sidebar(shelf: Shelf, wide: Dp, record: Record, rows: Rows, words: () -> Uni
         }
         val some = found
         if (some != null) {
-            items(some.projects, { "found ${it.key}" }) { Way(it.name, look(it), "", arriving()) { leave { show(it) } } }
-            items(some.pieces, { "found ${it.first.id}" }) { (piece, by) -> Way(piece.name, piece.project?.let { look(it) }, by, arriving()) { leave { open(piece) } } }
+            items(some.projects, { "found ${it.key}" }) { Way(it.name, look(it), "", gliding(colors.background)) { leave { show(it) } } }
+            items(some.pieces, { "found ${it.first.id}" }) { (piece, by) -> Way(piece.name, piece.project?.let { look(it) }, by, gliding(colors.background)) { leave { open(piece) } } }
             if (some.projects.isEmpty() && some.pieces.isEmpty()) item("nothing") { Quiet("Nothing with these words", Modifier.padding(vertical = 14.dp)) }
             return@LazyColumn
         }
         if (projects.isNotEmpty()) {
             val on = "side projects" !in rows.open.value
-            item("projects") { Group(title, on, arriving()) { rows.turn("side projects") } }
-            if (on) items(projects, { it.key }) { Way(it.name, look(it), "", arriving()) { leave { show(it) } } }
+            item("projects") { Group(title, on, gliding(colors.background)) { rows.turn("side projects") } }
+            if (on) items(projects, { it.key }) { Way(it.name, look(it), "", gliding(colors.background)) { leave { show(it) } } }
         }
         if (latest.isNotEmpty()) {
             val on = "side latest" !in rows.open.value
-            item("latest") { Group("Recent", on, arriving().padding(top = 12.dp)) { rows.turn("side latest") } }
-            if (on) items(latest.take(many), { "piece ${it.id}" }) { Way(it.name, null, "", arriving()) { leave { open(it) } } }
+            item("latest") { Group("Recent", on, gliding(colors.background).padding(top = 12.dp)) { rows.turn("side latest") } }
+            if (on) items(latest.take(many), { "piece ${it.id}" }) { Way(it.name, null, "", gliding(colors.background)) { leave { open(it) } } }
             if (on && latest.size > many) item("more") {
-                Box(arriving().fillMaxWidth().wider(8.dp).clip(RoundedCornerShape(16.dp)).clickable { many += 24 }.heightIn(min = 48.dp).padding(horizontal = 8.dp), Alignment.CenterStart) { Quiet("Show more") }
+                Box(gliding(colors.background).fillMaxWidth().wider(8.dp).clip(RoundedCornerShape(16.dp)).clickable { many += 24 }.heightIn(min = 48.dp).padding(horizontal = 8.dp), Alignment.CenterStart) { Quiet("Show more") }
             }
         }
     }

@@ -7,10 +7,13 @@ import android.graphics.Shader
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +43,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -48,7 +52,9 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -65,6 +71,8 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -153,18 +161,37 @@ private class PressNode(private val touch: InteractionSource) : Modifier.Node(),
     }
     override fun ContentDrawScope.draw() {
         drawContent()
-        if (ink.value > 0f) drawRect(currentValueOf(LocalContentColor), alpha = 0.1f * ink.value)
+        // The larger the surface, the lighter, so a whole panel never turns grey.
+        if (ink.value > 0f) drawRect(currentValueOf(LocalContentColor), alpha = 0.1f * ink.value * sqrt(64.dp.toPx() / size.height).coerceAtMost(1f))
     }
 }
 
-/** Springs from the size of one state of a thing to the size of the next, while the two fade over. */
+/**
+ * Springs from the size of one state of a thing to the size of the next, while the two fade over.
+ * AnimatedContent tells a list the last size at once when things can travel between pages, and then the rows below jump ahead. Here each state has a share of the size.
+ */
 @Composable
-fun <T> Grow(now: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it }, content: @Composable (T) -> Unit) {
+fun <T> Grow(now: T, modifier: Modifier = Modifier, id: (T) -> Any? = { it }, content: @Composable (T) -> Unit) {
     val motion = MaterialTheme.motionScheme
-    AnimatedContent(
-        now, modifier, { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) using SizeTransform(clip = false) { _, _ -> motion.defaultSpatialSpec() } },
-        Alignment.TopStart, "grow", key,
-    ) { content(it) }
+    val shift = updateTransition(id(now), "grow")
+    val all = remember { LinkedHashMap<Any?, T>() }
+    all[id(now)] = now
+    if (shift.currentState == shift.targetState) all.keys.retainAll { it == shift.targetState }
+    Layout({
+        for ((one, state) in all) key(one) {
+            // Exact to less than a pixel, also for something as tall as the screen.
+            val share = shift.animateFloat({ (motion.defaultSpatialSpec<Float>() as SpringSpec).run { spring(dampingRatio, stiffness, 0.0005f) } }, "share") { if (it == one) 1f else 0f }
+            val clear = shift.animateFloat({ if (targetState == one) motion.defaultEffectsSpec() else motion.fastEffectsSpec() }, "clear") { if (it == one) 1f else 0f }
+            Box(Modifier.layoutId(share).graphicsLayer { alpha = clear.value }, propagateMinConstraints = true) { content(state) }
+        }
+    }, modifier.drawWithContent {
+        // While it moves its lower edge uncovers it, so it never lies over the rows below.
+        if (shift.currentState == shift.targetState) drawContent() else clipRect(-size.width, -size.height, 2 * size.width) { this@drawWithContent.drawContent() }
+    }) { parts, space ->
+        val each = parts.map { it.measure(space.copy(minHeight = 0)) }
+        val tall = each.indices.sumOf { each[it].height * ((parts[it].layoutId as State<*>).value as Float).toDouble() }
+        layout(each.maxOf { it.width }, tall.roundToInt().coerceAtLeast(0)) { for (one in each) one.place(0, 0) }
+    }
 }
 
 /** A tap on a filled shape. While the finger is down its corners tighten and it turns [deep]. The same shows where the keyboard is, and while it is [held]. */
@@ -184,6 +211,9 @@ val Ahead = LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f, isN
 
 /** Fades a row in and out. Its place follows the rows above at once, or it would lie over a text that unfolds there. */
 fun LazyItemScope.arriving() = Modifier.animateItem(swift(), null, swift())
+
+/** The same for a list whose rows all keep their size, like one with groups that fold: here the rows below glide to their new places. The [ground] keeps them from showing a text they pass. */
+fun LazyItemScope.gliding(ground: Color) = Modifier.animateItem(tween(200, 70), spring(1f, 380f, IntOffset.VisibilityThreshold), tween(90)).background(ground)
 
 /** White paper that lies on the panel. */
 @Composable
