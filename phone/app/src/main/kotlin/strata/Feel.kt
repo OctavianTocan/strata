@@ -245,15 +245,15 @@ private const val ROUGH = 8
 @Composable
 private fun Modifier.shade(shape: RoundedCornerShape, shadow: Shadow): Modifier {
     val soft = rememberGraphicsLayer()
-    return drawBehind {
+    return drawWithCache {
         val far = shadow.radius.toPx() * 2
         val whole = size
         val corner = CornerRadius(shape.topStart.toPx(size, this))
         soft.renderEffect = BlurEffect(shadow.radius.toPx() / ROUGH, shadow.radius.toPx() / ROUGH, TileMode.Decal)
-        soft.record(IntSize(((size.width + far * 2) / ROUGH).toInt() + 1, ((size.height + far * 2) / ROUGH).toInt() + 1)) {
+        soft.record(size = IntSize(((size.width + far * 2) / ROUGH).toInt() + 1, ((size.height + far * 2) / ROUGH).toInt() + 1)) {
             scale(1f / ROUGH, Offset.Zero) { drawRoundRect(shadow.color, Offset(far, far), whole, corner) }
         }
-        translate(shadow.offset.x.toPx() - far, shadow.offset.y.toPx() - far) { scale(ROUGH.toFloat(), Offset.Zero) { drawLayer(soft) } }
+        onDrawBehind { translate(shadow.offset.x.toPx() - far, shadow.offset.y.toPx() - far) { scale(ROUGH.toFloat(), Offset.Zero) { drawLayer(soft) } } }
     }
 }
 

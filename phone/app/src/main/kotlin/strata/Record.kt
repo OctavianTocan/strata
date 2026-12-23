@@ -66,12 +66,11 @@ class Piece(val id: String, val said: Work?, val project: Project?, val steps: L
         steps.groupBy { if (it.step.isEmpty()) it.key else "${dayOf(it.start)} ${it.step}" }.values.map { all -> Move(all[0].step.ifEmpty { all[0].title }, all) }
     }
 
-    /** Where it stands. Only its last day knows that, and what took a single recording says it there. */
-    val now = when {
-        said == null || this.whole.steps.size == 1 -> steps[0].summary
-        end == this.whole.end -> said.now
-        else -> ""
-    }
+    /** A single recording says everything itself. A list with one step would only repeat it. */
+    val single = steps.size == 1
+
+    /** Where it stands, which only its last day knows. */
+    val now = if (single) steps[0].summary else said?.now?.takeIf { end == this.whole.end }.orEmpty()
 
     /** What this is called in the timeline, where every day has a part of its own. */
     val line = if (said == null) id else "$id ${dayOf(start).toEpochDay()}"

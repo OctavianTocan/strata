@@ -494,7 +494,7 @@ fun One(project: Project, record: Record, rows: Rows, picked: Picked, list: Lazy
                         piece.id in picked.all, picked.all.isNotEmpty(), { picked.turn(piece.id) },
                     ) {
                         if (piece.now.isNotEmpty()) Text(piece.now, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.bodyMedium)
-                        if (piece.said == null) Quiet(where(piece.steps[0], rows))
+                        if (piece.single) Quiet(where(piece.steps[0], rows))
                         else {
                             val differs = differs(piece)
                             for (step in piece.moves.take(5)) Step(step, rows, at = at(step, today), who = differs)

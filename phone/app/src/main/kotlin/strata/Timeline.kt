@@ -264,7 +264,7 @@ private fun Whole(piece: Piece, rows: Rows, now: Boolean, modifier: Modifier, f:
     val day = dayOf(piece.start)
     val rest = piece.whole.steps.size > piece.steps.size
     val differs = differs(piece)
-    Column(if (piece.said == null) Modifier else Modifier.branch(from = 27.dp + beside(type.titleLargeEmphasized, 0.dp), f = f)) {
+    Column(if (piece.single) Modifier else Modifier.branch(from = 27.dp + beside(type.titleLargeEmphasized, 0.dp), f = f)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(piece.name, Modifier.weight(1f), style = type.titleLargeEmphasized)
             if (!differs && piece.steps.any { ais(it).isNotEmpty() }) Logos(piece.steps, Modifier.offset(y = beside(type.titleLargeEmphasized, 16.dp)))
@@ -273,19 +273,16 @@ private fun Whole(piece: Piece, rows: Rows, now: Boolean, modifier: Modifier, f:
             if (now) {
                 withStyle(SpanStyle(colors.primary, fontWeight = FontWeight.Bold)) { append("Now") }
                 append(" · since ${span(piece.start)}")
-            } else append(about(piece.project?.name, if (piece.said == null) span(piece.start, piece.end) else duration(piece.time) + if (day == today) " today" else ""))
+            } else append(about(piece.project?.name, if (piece.single) span(piece.start, piece.end) else duration(piece.time) + if (day == today) " today" else ""))
         }, color = colors.onSurfaceVariant, style = type.bodyMedium)
         if (piece.now.isNotEmpty()) Text(piece.now, Modifier.padding(top = 6.dp), style = type.bodyMedium)
-        if (piece.said == null) Quiet(where(piece.steps[0], rows), Modifier.padding(top = 6.dp))
+        if (piece.single) Quiet(where(piece.steps[0], rows), Modifier.padding(top = 6.dp))
         else Spacer(Modifier.height(4.dp))
     }
-    if (piece.said == null) {
-        piece.project?.let { More("All of ${it.name}") { rows.project(it) } }
-        return@Column
-    }
     val all = "${piece.line}+"
-    val steps = if (piece.moves.size < 6 || all in rows.open.value) piece.moves else piece.moves.take(4)
-    val hidden = piece.moves.size - steps.size
+    val moves = if (piece.single) emptyList() else piece.moves
+    val steps = if (moves.size < 6 || all in rows.open.value) moves else moves.take(4)
+    val hidden = moves.size - steps.size
     fun part(i: Int): () -> Float = { (f() * (steps.size + 2) - i - 1).coerceIn(0f, 1f) }
     steps.forEachIndexed { i, step ->
         val f = part(i)
