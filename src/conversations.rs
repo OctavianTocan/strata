@@ -420,11 +420,13 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     all.truncate(used);
     let done = if after.is_some() { all.last().map_or(s.last, |m| m.time) } else { s.last };
 
-    if !all.iter().any(|m| m.person) {
+    let old = store.stretch_entries(&s.key, s.tail)?;
+    // An agent may work on for hours after the person's last message. That still belongs to the entry before.
+    let person = !old.is_empty() || all.iter().any(|m| m.person);
+    let mut entries = if person { split(store, &project, &text, &all, &s).await? } else { Vec::new() };
+    if entries.is_empty() {
         return store.finished(&s.key, done, after.unwrap_or(s.tail));
     }
-    let old = store.stretch_entries(&s.key, s.tail)?;
-    let mut entries = split(store, &project, &text, &all, &s).await?;
     if let Some(db) = t3_database().filter(|_| s.source == "T3 Code") {
         for e in &mut entries {
             e.ai = t3_ais(&db, &s.conversation, e)?;
