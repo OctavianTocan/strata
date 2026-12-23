@@ -21,6 +21,8 @@ name=$(date -d "@$((number * 60))" +%Y.%m.%d-%H%M)
 
 file=strata-$number.apk
 cp app/build/outputs/apk/release/app-release.apk "$updates/$file"
+# Tells Android which code to compile while it installs this version.
+cp app/build/outputs/apk/release/baselineProfiles/0/app-release.dm "$updates/${file%.apk}.dm"
 # What is new are the points in the messages of the last commits. Versions up to 2026.12.23-0237 only read the first 10,000 bytes.
 news=$(git log -8 --format='%ct%x1f%b%x1e' -- . | jq -Rsc '[split("\u001e")[] | split("\u001f") | select(length == 2)
   | {code: (.[0] | ltrimstr("\n") | tonumber / 60 | floor), notes: [.[1] | gsub("\n +"; " ") | split("\n")[] | select(startswith("- ")) | .[2:]]} | select(.notes != [])]')
@@ -29,5 +31,5 @@ printf '{"versionCode":%d,"versionName":"%s","size":%d,"sha256":"%s","file":"%s"
 mv "$updates/new" "$updates/strata.json"
 ln -sfn "$file" "$updates/strata.apk"
 # Phones may still be downloading the version before this one.
-find "$updates" -name 'strata-*.apk' ! -name "$file" -mmin +60 -delete
+find "$updates" -name 'strata-*.*' ! -name "${file%.apk}.*" -mmin +60 -delete
 echo "published $name"
