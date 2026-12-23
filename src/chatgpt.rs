@@ -178,9 +178,9 @@ async fn access(refresh: bool) -> Result<String> {
     Ok(got["access_token"].as_str().unwrap_or_default().to_string())
 }
 
-/// Asks Luna, without thinking, and returns the JSON object in the answer.
+/// Asks Luna, without thinking, and returns the JSON object in the answer. ChatGPT only promises valid JSON when the question names it.
 pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) -> Result<Value> {
-    let mut content = vec![json!({"type": "input_text", "text": text})];
+    let mut content = vec![json!({"type": "input_text", "text": format!("{text}\n\nAnswer in JSON.")})];
     for jpeg in jpegs {
         let data = format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg));
         content.push(json!({"type": "input_image", "image_url": data}));
@@ -191,7 +191,7 @@ pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) ->
     }
     let body = json!({
         "model": MODEL, "reasoning": {"effort": "none"}, "store": false, "stream": true,
-        "instructions": instructions, "input": input,
+        "instructions": instructions, "input": input, "text": {"format": {"type": "json_object"}},
     });
     let mut answer = send(&body, false).await?;
     if answer.status() == 401 {
