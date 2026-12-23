@@ -198,6 +198,10 @@ pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) ->
         answer = send(&body, true).await?;
     }
     let status = answer.status();
+    // Trouble on their side passes by itself, like a lost connection.
+    if status.is_server_error() {
+        answer.error_for_status_ref()?;
+    }
     if !status.is_success() {
         let why = answer.text().await.unwrap_or_default();
         return Err(match status.as_u16() {

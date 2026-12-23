@@ -2,6 +2,7 @@
 use crate::{chatgpt, config, redact::redact, store::{Entry, Store}};
 use anyhow::Result;
 use serde_json::Value;
+use std::{collections::BTreeSet, sync::Mutex};
 
 pub const CATEGORIES: &[&str] = &["Coding", "Design", "Writing", "Research", "Planning", "Communication", "Learning", "Leisure", "Admin"];
 
@@ -68,9 +69,24 @@ pub fn entry(v: &Value, source: &str) -> Option<Entry> {
 }
 
 /// Shows a problem in `strata status` and on the phone until the same part works again.
-pub fn report<T>(store: &Store, part: &str, result: &Result<T>) {
+pub fn report<T>(store: &Store, part: &'static str, result: &Result<T>) {
+    /// The parts that had no connection the last time.
+    static OFFLINE: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
+    let mut offline = OFFLINE.lock().unwrap();
     let key = format!("trouble {part}");
-    let now = result.as_ref().err().map(|e| format!("{e:#}")).unwrap_or_default();
+    let now = match result {
+        Err(e) if e.is::<reqwest::Error>() => {
+            // Once says little: the computer may only just have started.
+            if offline.insert(part) {
+                return eprintln!("{part}: {e:#}");
+            }
+            "No connection to ChatGPT, so new entries have to wait".into()
+        }
+        _ => {
+            offline.remove(part);
+            result.as_ref().err().map(|e| format!("{e:#}")).unwrap_or_default()
+        }
+    };
     if store.note(&key).ok().flatten().unwrap_or_default() != now {
         if !now.is_empty() {
             eprintln!("{part}: {now}");

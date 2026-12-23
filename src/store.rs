@@ -224,6 +224,12 @@ impl Store {
         Ok(found.into_iter().map(|e| e.id).collect())
     }
 
+    /// The project a conversation was about before a time, or nothing.
+    pub fn project_before(&self, conversation: &str, time: i64) -> Result<String> {
+        let sql = "select * from entry where gone = 0 and project != '' and id glob ?1 || ':*' and start < ?2 order by start desc limit 1";
+        Ok(self.entries(sql, params![conversation, time])?.pop().map(|e| e.project).unwrap_or_default())
+    }
+
     /// Project names already in use, so that new entries reuse them.
     pub fn projects(&self) -> Result<Vec<String>> {
         let sql = "select project from (select project, start from entry where gone = 0 union all select project, at from work where gone = 0)
@@ -246,6 +252,12 @@ impl Store {
         let sql = "select w.* from work w join entry e on e.work = w.id where w.gone = 0 and e.gone = 0 and e.start >= ?1 and e.start < ?2
                    group by w.id order by max(e.end) desc";
         rows(&self.db.lock().unwrap(), sql, [from, to], work)
+    }
+
+    /// How many steps a piece of work has on other days than this one.
+    pub fn steps_outside(&self, work: &str, day: (i64, i64)) -> Result<i64> {
+        let sql = "select count(*) from entry where gone = 0 and work = ?1 and (start < ?2 or start >= ?3)";
+        Ok(self.db.lock().unwrap().query_row(sql, params![work, day.0, day.1], |r| r.get(0))?)
     }
 
     /// For each day that was looked through, by when it begins: the last change seen then, and when that was.

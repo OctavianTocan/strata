@@ -123,19 +123,18 @@ async fn gather(store: &Store, day: (i64, i64)) -> Result<()> {
             (None, None) => format!("{:016x}", rand::random::<u64>()),
         };
         let old = known.iter().find(|w| w.id == id).map(|w| (*w).clone()).unwrap_or_default();
-        let new = |key: &str, old: &str| Some(model::text(v, key)).filter(|t| !t.is_empty()).unwrap_or(old.into());
-        let icon = new("icon", &old.icon);
-        let work = if has(&later, &id) {
-            // What a later day says about it stays.
-            old
-        } else {
-            Work {
-                name: new("name", &old.name), now: new("now", &old.now), at: now(), gone: false, seq: 0,
-                project: Some(model::project(v)).filter(|p| !p.is_empty()).unwrap_or(old.project),
-                icon: if ICONS.contains(&icon.as_str()) { icon } else { old.icon },
-                id: id.clone(),
-            }
-        };
+        let mut work = Work { id: id.clone(), at: now(), gone: false, seq: 0, ..old };
+        let set = |field: &mut String, new: String| if !new.is_empty() { *field = new };
+        // Its last day knows where it stands.
+        if !has(&later, &id) {
+            set(&mut work.now, model::text(v, "now"));
+        }
+        // The day with most of its steps says what it is, so that an afterthought doesn't rename it.
+        if work.name.is_empty() || mine.len() as i64 > store.steps_outside(&id, day)? {
+            set(&mut work.name, model::text(v, "name"));
+            set(&mut work.project, model::project(v));
+            set(&mut work.icon, Some(model::text(v, "icon")).filter(|i| ICONS.contains(&i.as_str())).unwrap_or_default());
+        }
         if work.name.is_empty() {
             continue;
         }

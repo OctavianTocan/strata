@@ -448,7 +448,11 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
 
 async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &Stretch) -> Result<Vec<Entry>> {
     let rules = format!("{PROMPT}\n{}", model::names(store)?);
-    let text = if project.is_empty() { text.to_string() } else { format!("Folder of the conversation: {project}\n{text}") };
+    let mut text = if project.is_empty() { text.to_string() } else { format!("Folder of the conversation: {project}\n{text}") };
+    let before = store.project_before(&format!("{}:{}", s.source, s.conversation), all[0].time)?;
+    if !before.is_empty() {
+        text = format!("Project of the conversation until now: {before}\n{text}");
+    }
     let mut ranges = Vec::new();
     for _ in 0..2 {
         let answer = model::ask(store, &rules, &text, &[]).await?;
