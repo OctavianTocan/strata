@@ -216,8 +216,10 @@ pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) ->
     json.and_then(|j| serde_json::from_str(j).ok()).ok_or_else(|| Trouble::Answer("not JSON".into()).into())
 }
 
+/// Sends one question. An answer may take five minutes: ChatGPT can keep a connection busy for ever without saying anything.
 async fn send(body: &Value, refresh: bool) -> Result<reqwest::Response> {
-    Ok(HTTP.post(format!("{API}/responses")).bearer_auth(access(refresh).await?).json(body).send().await?)
+    let question = HTTP.post(format!("{API}/responses")).bearer_auth(access(refresh).await?).timeout(Duration::from_secs(300));
+    Ok(question.json(body).send().await?)
 }
 
 /// Collects the text of a streamed answer.

@@ -1,9 +1,11 @@
 //! The private link to the phone. Phones call; this side answers only phones that were paired.
 //!
 //! The phone opens one stream and sends one line: `{"have": <last seq it has>, "name": "...", "code": "<only when pairing>"}`.
-//! With `"work"` it passes on the pieces of work that are going on at the person's other computers, and with `"words"` what the
-//! person wants Luna to know about how to write. It only does so when the status had `words` in it.
-//! This side then sends lines for as long as the phone stays: `{"status": {...}}`, `{"entry": {...}}` and `{"work": {...}}`.
+//! With `"work"` and `"projects"` it passes on what is going on at the person's other computers, and with `"words"` what the
+//! person wants Luna to know about how to write. `"wanted"` has the projects they asked for. It only does so when the status
+//! had `words` in it.
+//! This side then sends lines for as long as the phone stays: `{"status": {...}}`, `{"entry": {...}}`, `{"work": {...}}` and
+//! `{"project": {...}}`.
 use crate::{config::{self, Config}, model, store::{Store, now}};
 use anyhow::{Context, Result, bail};
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey, endpoint::{Incoming, presets}};
@@ -66,8 +68,13 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
         return Ok(());
     }
 
-    if hello["work"].as_array().is_some_and(|w| !w.is_empty()) {
-        store.set_note("others", &hello["work"].to_string())?;
+    for (key, note) in [("work", "others"), ("projects", "elsewhere")] {
+        if hello[key].as_array().is_some_and(|w| !w.is_empty()) {
+            store.set_note(note, &hello[key].to_string())?;
+        }
+    }
+    for p in hello["wanted"].as_array().into_iter().flatten() {
+        store.ask_for(&model::text(p, "id"), &model::text(p, "about"))?;
     }
     if hello["words"]["at"].as_i64() > model::words(store)?["at"].as_i64() {
         store.set_note("words", &hello["words"].to_string())?;

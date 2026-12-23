@@ -1,5 +1,5 @@
 //! Suggests what to do next, from the last few days.
-use crate::{model, store::{Store, now}};
+use crate::{model, store::{Entry, Store, now}};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -28,19 +28,26 @@ pub async fn watch(store: Arc<Store>) -> Result<()> {
 }
 
 async fn suggest(store: &Store) -> Result<()> {
-    let entries = store.between(now() - 3 * 86400, now() + 60)?;
+    let (from, to) = (now() - 3 * 86400, now() + 60);
+    let entries = store.between(from, to)?;
     if entries.is_empty() {
         return Ok(());
     }
+    // What is sorted already goes by the project it was put into.
+    let (works, projects) = (store.works(from, to)?, store.projects()?);
+    let project = |e: &Entry| match works.iter().find(|w| w.id == e.work) {
+        Some(w) => projects.iter().find(|p| p.id == w.project).map_or(String::new(), |p| p.name.clone()),
+        None => e.project.clone(),
+    };
     let lines: Vec<String> = entries.iter().rev().take(150).rev().map(|e| {
         let when = chrono::DateTime::from_timestamp(e.start, 0).unwrap_or_default().with_timezone(&chrono::Local);
-        format!("{} [{}] {}: {}", when.format("%a %H:%M"), e.project, e.title, e.summary)
+        format!("{} [{}] {}: {}", when.format("%a %H:%M"), project(e), e.title, e.summary)
     }).collect();
     let answer = model::ask(store, PROMPT, &lines.join("\n"), &[]).await?;
     let next: Vec<Value> = answer["next"].as_array().into_iter().flatten().take(5)
         .map(|n| {
             let named = model::text(n, "project");
-            let project = entries.iter().map(|e| e.project.as_str()).find(|p| *p == named.trim_matches(['[', ']'])).unwrap_or_default();
+            let project = entries.iter().map(&project).filter(|p| !p.is_empty() && named.contains(p.as_str())).max_by_key(String::len).unwrap_or_default();
             json!({"title": model::text(n, "title"), "why": model::text(n, "why"), "project": project})
         })
         .collect();

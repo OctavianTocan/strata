@@ -37,13 +37,14 @@ pub fn names(store: &Store) -> Result<String> {
     ))
 }
 
-/// What a project is, and which names are already in use, so that the same project is not split over several.
+/// What a project is, and which ones there are, so that the same project is not split over several.
 pub fn projects(store: &Store) -> Result<String> {
+    let known: Vec<_> = store.projects()?.iter().filter(|p| !p.name.is_empty()).take(40).map(|p| format!("{} ({})", p.name, p.about)).collect();
     Ok(format!(
-        "A project is something the person works on over time, such as a product, a client or a course, under its everyday name of one to three words. \
+        "A project is something the person keeps coming back to, such as a product, a client or a course, under its everyday name of one to three words. \
         A task, a web address, a user name or a folder name made by a program is not a project. Leave project empty for general work, such as looking after a computer, and when it is not clear.\n\
-        Names already in use: {}. If something is about one of these, spell it the same way. Most work has nothing to do with them, so never pick one because it is the closest.",
-        store.projects()?.join(", "),
+        Projects so far: {}. If something is part of one of these, use its name, spelled the same way and without the brackets. Most work has nothing to do with them, so never pick one because it is the closest.",
+        known.join("; "),
     ))
 }
 
