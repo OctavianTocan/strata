@@ -67,7 +67,7 @@ class Link(private val context: Context, private val store: Store) {
         } ?: throw IOException("no answer")
         try {
             val stream = connection.openBi()
-            val hello = JSONObject().put("have", host.have).put("name", Build.MODEL)
+            val hello = (if (host.listens) store.news(host.id) else JSONObject()).put("have", host.have).put("name", Build.MODEL)
             secret?.let { hello.put("code", it) }
             stream.send().writeAll(hello.toString().toByteArray())
             stream.send().finish()
@@ -111,7 +111,8 @@ class Link(private val context: Context, private val store: Store) {
         live = true
         try {
             syncing?.cancelAndJoin()
-            val hosts = store.version.map { store.hosts().map { it.id to it.relay } }
+            // What the phone says is said once, at the start. So a new wish starts again, and so does a computer that only now listens.
+            val hosts = store.version.map { store.hosts().map { Triple(it.id, it.relay, if (it.listens) store.wish() else null) } }
             // An open connection notices a new network only after half a minute, so every change starts again at once.
             combine(networks(), hosts, pairing, ::Triple).distinctUntilChanged().collectLatest { (network, hosts, pairing) ->
                 while (network != null && hosts.isNotEmpty() && !pairing) {

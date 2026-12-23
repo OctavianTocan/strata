@@ -2,11 +2,17 @@ package strata
 
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -73,6 +79,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
@@ -81,8 +88,8 @@ import kotlinx.coroutines.launch
 
 private enum class Screen { Invite, App }
 
-/** What both screens need before they can show anything. */
-private class Known(val hosts: List<Host>, val recent: List<Entry>, val week: List<Entry>)
+/** What all screens need before they can show anything. */
+private class Known(val hosts: List<Host>, val record: Record, val wish: Wish?)
 
 /** A newer version comes before everything else, from the first picture on. */
 @Composable
@@ -93,56 +100,80 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
 
 @Composable
 private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) {
-    var computers by rememberSaveable { mutableStateOf(false) }
+    var sidebar by rememberSaveable { mutableStateOf(false) }
     var days by rememberSaveable { mutableStateOf(false) }
     var scan by rememberSaveable { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<Code?>(null) }
-    // The entry that travels from Home to the timeline right now, whether it has left, how far it is, and the entries that show everything.
+    // The project that the person changes right now.
+    var change by rememberSaveable { mutableStateOf<String?>(null) }
+    // The piece of work that travels from Home to the timeline right now, whether it has left, how far it is, and everything that is open.
     var aim by remember { mutableStateOf<String?>(null) }
     var left by remember { mutableStateOf(false) }
     val gone = remember { Animatable(0f) }
-    var open by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    val open = rememberSaveable { mutableStateOf(emptySet<String>()) }
+    val pile = rememberSaveable(saver = Pile.Saver) { Pile() }
     var added by remember { mutableStateOf<Offset?>(null) }
     var button by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val today = dayOf(clock())
-    val known = app.store.read(today) { Known(hosts(), newest(5), between(today.minusDays(6).begin(), today.plusDays(1).begin())) }
-    val lines = app.store.read(today) { schedule(all(), today) }
+    val time = clock()
+    val today = dayOf(time)
+    val known = app.store.read { Known(hosts(), Record(entries(), works(), labels()), wish()) }
+    val record = known?.record
+    val now = record?.current(time)
+    val lines = remember(record, today, now) { record?.let { all -> schedule(if (all.days.any { it.day == today }) all.days else listOf(Day(today)) + all.days, YearMonth.from(today), now) } }
     val screen = when {
         known == null || lines == null -> null
         known.hosts.isEmpty() -> Screen.Invite
         else -> Screen.App
     }
-    // Home and the timeline lie side by side.
-    val pages = rememberPagerState { 2 }
-    // While an entry travels, the pages lie over each other and fade. The pager follows once the entry is there.
+    // Home, the timeline and the projects lie side by side.
+    val pages = rememberPagerState { 3 }
+    // While a piece of work travels, the first two lie over each other and fade. The pager follows once it is there.
     val over by remember { derivedStateOf { left || aim != null } }
-    /** How far the app is from Home to the timeline, whichever way it goes there. */
+    /** How far the app is along the pages, whichever way it goes there. */
     fun along() = if (over) gone.value else pages.place
     val here by remember { derivedStateOf { if (left) 1 else pages.currentPage } }
-    val timeline = here == 1
     val work = rememberCoroutineScope()
     Ticks { here }
 
     val home = rememberLazyListState()
     val schedule = rememberLazyListState()
-    val places = remember { listOf(Place("Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled, home), Place("Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, schedule)) }
+    val projects = rememberLazyListState()
+    val places = remember { listOf(
+        Place("Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled, home), Place("Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, schedule),
+        Place("Projects", "Top", R.drawable.ic_stacks, R.drawable.ic_stacks_filled, projects),
+    ) }
     val reading = with(LocalDensity.current) { 10.dp.toPx() }.let { remember { Reading(it) } }
-    val small by remember { derivedStateOf { reading.on && places[here].list.firstVisibleItemIndex > 0 } }
-    LaunchedEffect(here) { reading.on = false }
+    val small by remember { derivedStateOf { reading.on && (pile.top?.list ?: places[here].list).firstVisibleItemIndex > 0 } }
+    LaunchedEffect(here, pile.count) { reading.on = false }
     fun go(page: Int) = work.launch {
         reading.on = false
         snapshotFlow { over }.first { !it }
-        if (page != pages.targetPage) pages.glide(page) else places[page].list.rise()
+        // What lies over the pages goes first.
+        val covered = pile.count > 0
+        if (page != pages.targetPage) launch { pages.glide(page) } else if (!covered) places[page].list.rise()
+        if (covered) pile.clear()
     }
-    BackHandler(screen == Screen.App && timeline) { go(0) }
+    fun visit(project: Project) { work.launch { pile.open("p${project.key}") } }
+    val rows = remember(known) { Rows(open, known?.hosts.orEmpty().associate { it.id to it.name }, { work.launch { pile.open("w${it.id}") } }, ::visit) }
+    BackHandler(screen == Screen.App && here > 0) { go(0) }
+    // The page on top follows the finger that goes back.
+    PredictiveBackHandler(pile.count > 0) { moves ->
+        try {
+            moves.collect { pile.depth.snapTo(pile.count - it.progress * 0.35f) }
+            work.launch { pile.back() }
+        } catch (stopped: CancellationException) {
+            work.launch { pile.stay() }
+            throw stopped
+        }
+    }
     // Lines stay short enough to read on a wide screen.
     val side = with(LocalDensity.current) { ((LocalWindowInfo.current.containerSize.width.toDp() - 640.dp) / 2).coerceAtLeast(16.dp) }
     val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val layer = rememberGraphicsLayer()
-    val under = remember { Under(layer) { places.map { it.list.firstVisibleItemIndex to it.list.firstVisibleItemScrollOffset } to pages.place + gone.value } }
+    val under = remember { Under(layer) { listOf((places.map { it.list } + pile.pages.map { it.list }).map { it.firstVisibleItemIndex to it.firstVisibleItemScrollOffset }, pages.place, gone.value, pile.depth.value) } }
     CompositionLocalProvider(LocalUnder provides under) {
         val brought by app.updates.brought.collectAsState()
-        val covered = computers || days || scan || scanned != null || offered != null || brought.isNotEmpty()
+        val covered = sidebar || change != null || days || scan || scanned != null || offered != null || brought.isNotEmpty()
         val scrim = MaterialTheme.extra.scrim
         val back = MaterialTheme.colorScheme.background
         // The whole page steps back a little while a drawer comes up, as far as the drawer is up.
@@ -157,53 +188,72 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
                 if (screen != null) LaunchedEffect(Unit) { ready() }
                 if (screen != null) Crossfade(screen, Modifier.fillMaxSize(), swift(), "screen") {
                     if (it == Screen.Invite) Invite { scan = true }
-                    if (it != Screen.App || known == null || lines == null) return@Crossfade
+                    if (it != Screen.App || known == null || record == null || lines == null) return@Crossfade
                     val bottom = below + 60.dp + 28.dp
                     val month by remember(lines) { derivedStateOf { YearMonth.from(lines.dayAt(schedule.firstVisibleItemIndex - 1) ?: LocalDate.now()) } }
                     val motion = MaterialTheme.motionScheme
                     val edge = with(LocalDensity.current) { 8.dp.roundToPx() }
-                    val faces = listOf(Face(today.weekday(), today.dated(), home), Face(month.name(), "${month.year}", schedule, month.year * 12 + month.monthValue, days) { days = true })
-                    Page(faces, here, side, ::along, { Round(R.drawable.ic_devices, "Computers", Modifier.onGloballyPositioned { button = it }, computers || added != null) { computers = true } }) {
-                        SharedTransitionLayout {
-                            // An entry travels between its place on Home and its place on the timeline.
-                            @Composable
-                            fun trip(here: Boolean, away: EnterExitState): Trip = { id, shape ->
-                                if (id != aim) Modifier else {
-                                    val stay = updateTransition(if (here) EnterExitState.Visible else away, "trip")
-                                    Modifier.sharedBounds(
-                                        rememberSharedContentState(id), remember(stay) { object : AnimatedVisibilityScope { override val transition = stay } }, fadeIn(swift()), fadeOut(swift()), { _, _ -> motion.defaultSpatialSpec() },
-                                        SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopStart), clipInOverlayDuringTransition = OverlayClip(shape),
-                                    )
+                    val week = remember(record, today) { week(record.pieces.filter { it.project != null }, today) }
+                    val faces = listOf(
+                        Face(today.weekday(), today.dated(), home, brief = today.brief()), Face(month.name(), "${month.year}", schedule, month.year * 12 + month.monthValue, days) { days = true },
+                        Face("Projects", if (week > 0) "${duration(week)} this week" else "Nothing this week", projects),
+                    )
+                    pile.Layers({
+                        Page(faces, here, side, ::along, { Round(R.drawable.ic_tune, "Your words and computers", Modifier.onGloballyPositioned { button = it }, sidebar || added != null) { sidebar = true } }) {
+                            SharedTransitionLayout {
+                                // A piece of work travels between its place on Home and its place on the timeline.
+                                @Composable
+                                fun trip(at: Boolean, away: EnterExitState): Trip = { id, shape ->
+                                    if (id != aim) Modifier else {
+                                        val stay = updateTransition(if (at) EnterExitState.Visible else away, "trip")
+                                        Modifier.sharedBounds(
+                                            rememberSharedContentState(id), remember(stay) { object : AnimatedVisibilityScope { override val transition = stay } }, fadeIn(swift()), fadeOut(swift()), { _, _ -> motion.defaultSpatialSpec() },
+                                            SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopStart), clipInOverlayDuringTransition = OverlayClip(shape),
+                                        )
+                                    }
                                 }
-                            }
-                            fun show(entry: Entry) {
-                                if (over) return
-                                val row = lines.indexOfFirst { it is Line.Work && it.entry.key == entry.key }
-                                if (row > 0) schedule.requestScrollToItem(row + 1, if (lines[row - 1] is Line.Day) 0 else -edge)
-                                aim = entry.key
-                                open += entry.key
-                                work.launch {
-                                    // Both places must be known before the entry leaves the first.
-                                    gone.snapTo(0f)
-                                    repeat(2) { withFrameNanos { } }
-                                    left = true
-                                    gone.animateTo(1f, swift())
-                                    snapshotFlow { isTransitionActive }.first { !it }
-                                    aim = null
-                                    pages.requestScrollToPage(1)
-                                    snapshotFlow { pages.currentPage }.first { it == 1 }
-                                    left = false
+                                fun show(piece: Piece) {
+                                    if (over) return
+                                    val row = lines.indexOfFirst { it is Line.Work && it.piece.line == piece.line }
+                                    if (row > 0) {
+                                        schedule.requestScrollToItem(row + 1, if (lines[row - 1] is Line.Day) 0 else -edge)
+                                        open.value = if ((lines[row] as Line.Work).now) open.value - "-${piece.line}" else open.value + piece.line
+                                    }
+                                    aim = piece.line
+                                    work.launch {
+                                        // Both places must be known before it leaves the first.
+                                        gone.snapTo(0f)
+                                        repeat(2) { withFrameNanos { } }
+                                        left = true
+                                        gone.animateTo(1f, swift())
+                                        snapshotFlow { isTransitionActive }.first { !it }
+                                        aim = null
+                                        pages.requestScrollToPage(1)
+                                        snapshotFlow { pages.currentPage }.first { it == 1 }
+                                        left = false
+                                    }
                                 }
-                            }
-                            HorizontalPager(pages, Modifier.fillMaxSize(), pageSpacing = GAP, beyondViewportPageCount = 1, flingBehavior = pages.fling()) { page ->
-                                Box(Modifier.offset { IntOffset(if (over) ((pages.place - page) * (pages.layoutInfo.pageSize + GAP.toPx())).roundToInt() else 0, 0) }.fillMaxSize().graphicsLayer {
-                                    if (over) alpha = if (page == 0) 1f - gone.value else gone.value
-                                }.then(if ((page == 1) == timeline) Modifier else Modifier.clearAndSetSemantics {})) {
-                                    if (page == 1) Timeline(lines, schedule, side, bottom, open, { open = if (it in open) open - it else open + it }, trip(timeline, EnterExitState.PreEnter))
-                                    else Home(app, known, today, home, side, bottom, trip(!timeline, EnterExitState.PostExit), { computers = true }) { show(it) }
+                                HorizontalPager(pages, Modifier.fillMaxSize(), pageSpacing = GAP, beyondViewportPageCount = 1, flingBehavior = pages.fling()) { page ->
+                                    Box(Modifier.offset { IntOffset(if (over) ((pages.place - page) * (pages.layoutInfo.pageSize + GAP.toPx())).roundToInt() else 0, 0) }.fillMaxSize().graphicsLayer {
+                                        if (over) alpha = when (page) { 0 -> 1f - gone.value; 1 -> gone.value; else -> 0f }
+                                    }.then(if (page == here) Modifier else Modifier.clearAndSetSemantics {})) {
+                                        when (page) {
+                                            0 -> Home(app, known, today, home, side, bottom, trip(here == 0, EnterExitState.PostExit), { sidebar = true }, ::visit) { show(it) }
+                                            1 -> if (record.steps.isEmpty()) Empty() else Timeline(lines, rows, schedule, side, bottom, trip(here == 1, EnterExitState.PreEnter))
+                                            else -> Projects(record, projects, side, bottom, ::visit)
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }) { page ->
+                        val id = page.id.drop(1)
+                        val leave: () -> Unit = { work.launch { pile.back() } }
+                        val piece = remember(record, id) { if (page.id[0] == 'w') record.pieces.find { it.id == id } else null }
+                        val project = if (page.id[0] == 'p') record.project(id) else null
+                        if (piece != null) History(piece, rows, page.list, side, bottom, leave)
+                        else if (project != null) One(project, record, rows, page.list, side, bottom, leave) { change = project.key }
+                        else LaunchedEffect(Unit) { pile.clear() }
                     }
                 }
             }
@@ -211,9 +261,10 @@ private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: ()
             val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
             val panel = MaterialTheme.extra.panel
             if (known != null && screen != Screen.Invite) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(buttons * 1.5f).background(Brush.verticalGradient(0f to panel.copy(alpha = 0f), 0.4f to panel.copy(alpha = 0.9f), 1f to panel)))
-            if (screen == Screen.App) Dock(places, here, ::along, small, Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) { go(it) }
+            if (screen == Screen.App) Dock(places, here, ::along, small, pile.count > 0, Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) { go(it) }
         }
-        if (computers) Computers(app, known?.hosts.orEmpty(), { scan = true }) { computers = false }
+        if (sidebar && known != null) Sidebar(app, known.hosts, known.wish, { scan = true }) { sidebar = false }
+        change?.let { name -> record?.project(name)?.let { Change(app, it, record, rows) { change = null } } }
         if (brought.isNotEmpty() && screen == Screen.App) Drawer(app.updates::seen, 20.dp, 24.dp) {
             Text("What's new", Modifier.fillMaxWidth().semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
             Brought(brought)
@@ -276,15 +327,12 @@ fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: 
 @Composable
 fun Badge(tint: Tint, shape: Shape = RoundedCornerShape(14.dp), content: @Composable () -> Unit) = Box(Modifier.size(42.dp).background(tint.back, shape), Alignment.Center) { content() }
 
-/** What stands in front of an entry: the icon of its category, or for a conversation the logo of the AI. */
+/** The picture of a piece of work or a project. As far as it is [open], it stands in the shape of its project, which turns slowly while the work is [going] on. */
 @Composable
-private fun Mark(entry: Entry) {
-    val kind = kind(entry.category)
-    val ais = ais(entry)
-    Badge(kind.tint) {
-        if (ais.isEmpty()) Symbol(kind.icon, size = 20.dp, tint = kind.tint.on)
-        else Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { ais.take(2).forEach { Symbol(it.logo, it.name, size = if (ais.size == 1) 20.dp else 15.dp, tint = it.color) } }
-    }
+fun Mark(look: Kind, project: Project?, modifier: Modifier = Modifier, going: Boolean = false, open: Float = 1f, says: String? = project?.name) = Box(modifier, Alignment.Center) {
+    val turn = if (going && open > 0f && ValueAnimator.areAnimatorsEnabled()) rememberInfiniteTransition("turn").animateFloat(0f, 360f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), "turn") else null
+    if (open > 0f) Box(Modifier.matchParentSize().graphicsLayer { alpha = open; rotationZ = turn?.value ?: 0f }.background(look.tint.back, shape(project)))
+    Symbol(look.icon, says, tint = lerp(look.ink, look.tint.on, open))
 }
 
 /** The shape of one row in a group of [count]. */
@@ -335,8 +383,8 @@ private suspend fun LazyListState.rise() {
     scrollToItem(0)
 }
 
-/** What the header says on one page, and what a tap on that does. The page scrolls its [list]. Of two titles the one with the higher [order] is the later one. It is [away] while something else shows it. */
-private class Face(val title: String, val more: String, val list: LazyListState, val order: Int = 0, val away: Boolean = false, val pick: (() -> Unit)? = null)
+/** What the header says on one page, in one line also [brief], and what a tap on that does. The page scrolls its [list]. Of two titles the one with the higher [order] is the later one. It is [away] while something else shows it. */
+private class Face(val title: String, val more: String, val list: LazyListState, val order: Int = 0, val away: Boolean = false, val brief: String = more, val pick: (() -> Unit)? = null)
 
 /**
  * The header of the [open] page over a panel with all of them. Between two pages one header leaves and the next one comes, as far as the app is [along].
@@ -358,7 +406,7 @@ private fun Page(faces: List<Face>, open: Int, side: Dp, along: () -> Float, tra
                 val off = along() - i
                 alpha = (1f - 2f * abs(off)).coerceAtLeast(0f)
                 translationX = -off * 72.dp.toPx()
-            }.then(if (i == open) Modifier else Modifier.clearAndSetSemantics {}), side, { face.list.fold(far) }, face.pick, away = face.away, on = i == open, order = face.order,
+            }.then(if (i == open) Modifier else Modifier.clearAndSetSemantics {}), side, { face.list.fold(far) }, face.pick, brief = face.brief, away = face.away, on = i == open, order = face.order,
         ) { Spacer(Modifier.size(44.dp)) }
     }
     Box(Modifier.fillMaxWidth().padding(top = top + 6.dp, end = side), Alignment.TopEnd) { trail() }
@@ -380,7 +428,7 @@ private fun LazyListState.Settle(far: Float) = LaunchedEffect(this, far) {
 
 /** [fold] goes from 0, where the second line stands below the title, to 1, where both are one line. A tap on the title [does] what [pick] does. */
 @Composable
-fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: Float = 0f, away: Boolean = false, on: Boolean = true, order: Int = 0, trail: @Composable () -> Unit) {
+fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: Float = 0f, away: Boolean = false, on: Boolean = true, order: Int = 0, brief: String = more, trail: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val quiet = if (pick == null) Modifier else Modifier.clearAndSetSemantics {}
@@ -392,7 +440,7 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
             Text(it, quiet.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.headlineLargeEmphasized)
         }
         Swap(more, Modifier.graphicsLayer { alpha = seen * (1f - fold() / 0.75f).coerceAtLeast(0f) }) { Text(it, quiet, colors.onSurfaceVariant, maxLines = 1, style = type.bodyLarge) }
-        Swap(more, Modifier.graphicsLayer { alpha = seen * (fold() * 2f - 1f).coerceAtLeast(0f) }.clearAndSetSemantics {}) { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.titleLargeEmphasized) }
+        Swap(brief, Modifier.graphicsLayer { alpha = seen * (fold() * 2f - 1f).coerceAtLeast(0f) }.clearAndSetSemantics {}) { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.titleLargeEmphasized) }
         Symbol(R.drawable.ic_keyboard_arrow_down, size = 28.dp, modifier = Modifier.graphicsLayer { val size = lerp(1f, 24f / 28f, fold()); scaleX = size; scaleY = size; rotationZ = turn; alpha = seen * leads })
         trail()
     }, modifier) { (area, name, below, beside, arrow, last), space ->
@@ -404,12 +452,14 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
         val free = Constraints()
         val button = last.measure(free)
         val sign = arrow.measure(free)
-        val end = space.maxWidth - side.toPx() - button.width - 12.dp.toPx()
         val gap = 4.dp.toPx()
-        val first = name.measure(Constraints(maxWidth = (end - (side + 4.dp).toPx() - gap - sign.width).toInt().coerceAtLeast(0)))
+        val end = space.maxWidth - side.toPx() - button.width - 12.dp.toPx() - if (pick == null) 0f else gap + sign.width
+        val first = name.measure(Constraints(maxWidth = (end - (side + 4.dp).toPx()).toInt().coerceAtLeast(0)))
         val second = below.measure(Constraints(maxWidth = (end - x).toInt().coerceAtLeast(0)))
         val after = x + first.width * size + 6.dp.toPx()
-        val third = beside.measure(Constraints(maxWidth = (end - after - gap - sign.width).toInt().coerceAtLeast(0)))
+        // The second line joins the title only if all of it fits.
+        val fits = beside.maxIntrinsicWidth(Constraints.Infinity) <= end - after
+        val third = beside.measure(Constraints(maxWidth = if (fits) (end - after).toInt() else 0))
         val tip = lerp(x + first.width * size, after + third.width, f) + gap
         val reach = 12.dp.toPx()
         val press = area.measure(if (pick == null) Constraints.fixed(0, 0) else Constraints.fixed((tip + sign.width + 2 * reach - x).toInt(), (line + lerp(8.dp, 20.dp, f).toPx()).toInt()))
@@ -417,7 +467,7 @@ fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -
             press.place((x - reach).toInt(), 4.dp.roundToPx())
             first.placeWithLayer(x.toInt(), y.toInt())
             second.place(x.toInt(), (8.dp.toPx() + 40.sp.toPx() - 25.dp.toPx() * f).toInt())
-            third.place(after.toInt(), (y + (line - third.height) / 2).toInt())
+            if (fits) third.place(after.toInt(), (y + (line - third.height) / 2).toInt())
             sign.place(tip.toInt(), (y + (line - sign.height) / 2).toInt())
             button.place((space.maxWidth - side.toPx() - button.width).toInt(), 6.dp.roundToPx())
         }
@@ -493,19 +543,16 @@ fun Empty() = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()
 
 // Home.
 
-/** A project of this week: its name, the category that took most of it, and its time. */
-private class Project(val name: String, val category: String, val time: Long)
-
 @Composable
-private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, side: Dp, bottom: Dp, trip: Trip, computers: () -> Unit, open: (Entry) -> Unit) {
-    val (recent, week) = known.recent to known.week
+private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, side: Dp, bottom: Dp, trip: Trip, computers: () -> Unit, visit: (Project) -> Unit, open: (Piece) -> Unit) {
+    val record = known.record
+    val from = today.minusDays(6).begin()
     // The first thing from each computer, then the second. More would hide the rest of the screen.
     val steps = remember(known) { (0..3).flatMap { i -> known.hosts.mapNotNull { it.next.getOrNull(i) } }.take(3) }
     val notes = notes(app, known.hosts)
-    val projects = remember(week) { week.filter { it.project.isNotEmpty() }.groupBy { it.project.lowercase() }.values.sortedByDescending { p -> p.maxOf { it.end } }.take(6).map { p ->
-        Project(p.maxBy { it.end }.project, p.groupBy { it.category }.maxBy { spent(it.value) }.key, spent(p))
-    } }
-    val kinds = remember(week) { week.filter { it.category != "Idle" }.groupBy { it.category }.map { it.key to spent(it.value) }.sortedByDescending { it.second } }
+    val recent = remember(record) { record.days.asSequence().flatMap { it.pieces }.distinctBy { it.id }.take(5).toList() }
+    val projects = remember(record, today) { record.recent.filter { record.of(it)[0].end > from }.take(6) }
+    val kinds = remember(record, today) { record.steps.filter { it.start >= from }.groupBy { it.category }.map { it.key to spent(it.value) }.sortedByDescending { it.second } }
     if (recent.isEmpty() && notes.isEmpty() && steps.isEmpty()) return Empty()
     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = bottom)) {
         // Keeps the list at its start when something arrives above.
@@ -525,25 +572,19 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
         }
         if (recent.isNotEmpty()) {
             section("Recent", steps.isEmpty())
-            items(recent.size, { "recent ${recent[it].key}" }) { i ->
-                val entry = recent[i]
-                Box(arriving().padding(start = side, end = side, top = if (i == 0) 0.dp else 2.dp).then(trip(entry.key, part(i, recent.size, 24.dp)))) {
-                    Bar(i, recent.size, act = { open(entry) }, says = "Show on the timeline", lead = { Mark(entry) }, more = {
-                        Quiet(about(dayOf(entry.start).before(today) + span(entry), entry.project))
-                    }) { Text(entry.title, style = MaterialTheme.typography.titleMediumEmphasized) }
+            items(recent.size, { "recent ${recent[it].line}" }) { i ->
+                val piece = recent[i]
+                val look = look(piece)
+                Box(arriving().padding(start = side, end = side, top = if (i == 0) 0.dp else 2.dp).then(trip(piece.line, part(i, recent.size, 24.dp)))) {
+                    Bar(i, recent.size, act = { open(piece) }, says = "Show on the timeline", lead = { Badge(look.tint) { Symbol(look.icon, size = 20.dp, tint = look.tint.on) } }, more = {
+                        Quiet(about(dayOf(piece.start).before(today) + span(piece.start, piece.end), piece.project?.name))
+                    }) { Text(piece.name, style = MaterialTheme.typography.titleMediumEmphasized) }
                 }
             }
         }
         if (projects.isNotEmpty()) {
             section("Projects this week")
-            items(projects.size, { "project ${projects[it].name.lowercase()}" }) { i ->
-                val kind = kind(projects[i].category)
-                Row(arriving().fillMaxWidth().padding(horizontal = side + 4.dp).heightIn(min = 52.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                    Symbol(kind.icon, tint = kind.ink)
-                    Text(projects[i].name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    Quiet(duration(projects[i].time))
-                }
-            }
+            items(projects.size, { "project ${projects[it].key}" }) { i -> Item(projects[i], record, today, arriving().padding(horizontal = side + 4.dp)) { visit(projects[i]) } }
         }
         if (kinds.isNotEmpty()) {
             section("Where the week went")

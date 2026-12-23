@@ -8,7 +8,7 @@ On a Mac, an icon in the menu bar has a red dot while the screen is being record
 
 ## What leaves your computer
 
-- Screenshots and conversation text go to ChatGPT, with your own subscription, to be summarized. Passwords and keys that Strata recognizes are taken out of text first.
+- Screenshots and conversation text go to ChatGPT, with your own subscription, to be summarized. So do the finished entries, to be gathered into pieces of work. Passwords and keys that Strata recognizes are taken out of text first.
 - Finished entries go to the phones you pair, encrypted from end to end. When a direct connection is not possible they pass through your own relay, which cannot read them.
 
 There are no accounts and no cloud storage. Screenshots are never written to disk and are gone within 10 minutes. The timeline is one file on your computer: `~/.strata/strata.db`. Strata also writes what it learned as Markdown in `~/.strata/memories`, for your coding agents to read.
@@ -28,7 +28,7 @@ Setup signs you in, asks what to read, starts Strata at login and shows a code f
 
 ## Phone
 
-Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. After that, the app offers each new version by itself, and is updated before you go on.
+Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. After that, the app offers each new version by itself, and is updated before you go on. The button at the top right opens a field for your own words: how Strata should write, and what it should know about you.
 
 ## Server
 

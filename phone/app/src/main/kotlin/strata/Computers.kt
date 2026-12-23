@@ -1,14 +1,22 @@
 package strata
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +32,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
@@ -31,20 +40,26 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.util.lerp
 import kotlin.concurrent.thread
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A sheet of glass over the open screen. Always slides away, also when a button inside closes it. */
 @Composable
@@ -79,9 +94,9 @@ fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScop
             containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp, shadowElevation = 0.dp,
         ) {
             val glow = Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp))
-            Column(Modifier.onSizeChanged { high = it.height }.statusBarsPadding().padding(8.dp).fillMaxWidth().glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, glow, extra.scrim)) {
+            Column(Modifier.onSizeChanged { high = it.height }.statusBarsPadding().imePadding().padding(8.dp).fillMaxWidth().glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, glow, extra.scrim)) {
                 Box(Modifier.padding(top = 12.dp, bottom = gap).align(Alignment.CenterHorizontally).size(32.dp, 4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
-                val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val below = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(start = side, end = side, bottom = maxOf(28.dp, below + 8.dp)), Arrangement.spacedBy(gap)) {
                     content(shut)
                 }
@@ -90,14 +105,79 @@ fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScop
     }
 }
 
+/** A sheet of glass from the right, beside which the page stays in sight. A swipe to the right, a tap beside it and the back key send it away. */
 @Composable
-fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) = Drawer(close, 12.dp, 12.dp) { shut ->
+fun Side(close: () -> Unit, content: @Composable ColumnScope.(shut: () -> Unit) -> Unit) {
+    val up = remember { Animatable(0f) }
+    val work = rememberCoroutineScope()
+    val extra = MaterialTheme.extra
+    val haptics = LocalHapticFeedback.current
+    val motion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val shut: () -> Unit = { work.launch { up.animateTo(0f, swift()); close() } }
+    val under = LocalUnder.current
+    val seen = remember { { up.value.coerceIn(0f, 1f) } }
+    DisposableEffect(under) {
+        under.drawers += seen
+        onDispose { under.drawers -= seen }
+    }
+    LaunchedEffect(Unit) {
+        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+        up.animateTo(1f, motion)
+    }
+    PredictiveBackHandler { moves ->
+        try {
+            moves.collect { up.snapTo(1f - it.progress * 0.2f) }
+            shut()
+        } catch (stopped: CancellationException) {
+            work.launch { up.animateTo(1f, motion) }
+            throw stopped
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Scrim("Close", onClick = shut, alpha = seen, color = extra.scrim)
+        val wide = minOf(maxWidth - 32.dp, 420.dp)
+        val far = with(LocalDensity.current) { wide.toPx() }
+        Column(
+            Modifier.align(Alignment.CenterEnd).width(wide).fillMaxHeight().offset { IntOffset(((1f - up.value) * far).roundToInt(), 0) }.statusBarsPadding().imePadding().padding(8.dp)
+                .draggable(rememberDraggableState { move -> work.launch { up.snapTo((up.value - move / far).coerceIn(0f, 1f)) } }, Orientation.Horizontal, onDragStopped = { speed ->
+                    if (speed > 1000f || speed > -300f && up.value < 0.75f) shut() else up.animateTo(1f, motion)
+                })
+                .glass(RoundedCornerShape(31.dp), extra.sheet, 40.dp, Shadow(26.dp, extra.lift, offset = DpOffset(0.dp, 10.dp)), extra.scrim),
+        ) {
+            val below = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, top = 20.dp, end = 12.dp, bottom = maxOf(20.dp, below + 8.dp)), Arrangement.spacedBy(12.dp)) { content(shut) }
+        }
+    }
+}
+
+/** What the person wants the computers to keep in mind when they write. It is saved by itself. */
+@Composable
+private fun Words(app: App, hosts: List<Host>, wish: Wish?) {
+    val text = rememberTextFieldState(wish?.text.orEmpty())
+    val save = remember { { text.text.trim().toString().let { if (it != app.store.wish()?.text.orEmpty()) app.store.wish(it) } } }
+    LaunchedEffect(Unit) { snapshotFlow { text.text.toString() }.drop(1).collectLatest { delay(1500); withContext(Dispatchers.IO) { save() } } }
+    DisposableEffect(Unit) { onDispose { thread { save() } } }
+    Column(Modifier.padding(horizontal = 8.dp)) {
+        Text("Your own words", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLargeEmphasized)
+        Quiet("Strata keeps them in mind when it writes titles, descriptions and names.")
+    }
+    Field(text, "Write in the first person. No jargon. Say what I should do next.", lines = TextFieldLineLimits.MultiLine(4))
+    val (new, old) = hosts.filter { it.wish?.text.orEmpty() != wish?.text.orEmpty() }.partition { it.listens }
+    fun names(some: List<Host>) = some.joinToString(" and ") { it.name }
+    if (new.isNotEmpty()) Quiet("${names(new)} will get them on the next connection.", Modifier.padding(horizontal = 8.dp))
+    if (old.isNotEmpty()) Quiet("${names(old)} ${if (old.size == 1) "needs" else "need"} a newer Strata first.", Modifier.padding(horizontal = 8.dp))
+}
+
+/** What the person sets once: their own words for the AI, and the computers. */
+@Composable
+fun Sidebar(app: App, hosts: List<Host>, wish: Wish?, add: () -> Unit, close: () -> Unit) = Side(close) { shut ->
     val connected by app.link.connected.collectAsState()
     val refused by app.link.refused.collectAsState()
     val colors = MaterialTheme.colorScheme
     val extra = MaterialTheme.extra
     val time = clock()
-    Text("Computers", Modifier.fillMaxWidth().padding(bottom = 4.dp).semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
+    Words(app, hosts, wish)
+    Text("Computers", Modifier.padding(start = 8.dp, top = 16.dp).semantics { heading() }, style = MaterialTheme.typography.titleLargeEmphasized)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         var open by remember { mutableStateOf<String?>(null) }
         hosts.forEachIndexed { i, host ->

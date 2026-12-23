@@ -62,9 +62,10 @@ private val ICON = 22.dp
 /**
  * Leads through the app. One pill lies below the names and goes with the pages, also while a finger moves them.
  * It is [small] while the person reads on, and shows only icons then. Every size in it follows the same few movements, so nothing jumps.
+ * While a page lies [over] the places, the open one shows its own name and not the way back to its beginning.
  */
 @Composable
-fun Dock(places: List<Place>, open: Int, along: () -> Float, small: Boolean, modifier: Modifier, go: (Int) -> Unit) = Snug {
+fun Dock(places: List<Place>, open: Int, along: () -> Float, small: Boolean, over: Boolean, modifier: Modifier, go: (Int) -> Unit) = Snug {
     val colors = MaterialTheme.colorScheme
     val extra = MaterialTheme.extra
     val density = LocalDensity.current
@@ -80,7 +81,7 @@ fun Dock(places: List<Place>, open: Int, along: () -> Float, small: Boolean, mod
         Box(Modifier.background(colors.primaryContainer, CircleShape))
         places.forEachIndexed { i, place ->
             val near = { 1f - abs(along() - i).coerceAtMost(1f) }
-            Tab(place, open == i, small, near, { (1f - f.value).coerceAtLeast(0f) * if (all) 1f else near() }, pad) { go(i) }
+            Tab(place, open == i, small, over, near, { (1f - f.value).coerceAtLeast(0f) * if (all) 1f else near() }, pad) { go(i) }
         }
     }, modifier.padding(horizontal = EDGE).glass(RoundedCornerShape(30.dp), extra.dock, 12.dp, Shadow(18.dp, extra.lift, offset = DpOffset(0.dp, 6.dp)), depth = 12.dp).selectableGroup()) { parts, _ ->
         val rim = lerp(6.dp, 4.dp, f.value).roundToPx()
@@ -102,24 +103,27 @@ fun Dock(places: List<Place>, open: Int, along: () -> Float, small: Boolean, mod
 
 /** Leads to a [place]: [near] tells how much of the pill lies below it, and [share] how much of its name shows. */
 @Composable
-private fun Tab(place: Place, on: Boolean, small: Boolean, near: () -> Float, share: () -> Float, pad: Dp, go: () -> Unit) {
+private fun Tab(place: Place, on: Boolean, small: Boolean, over: Boolean, near: () -> Float, share: () -> Float, pad: Dp, go: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val away by remember(place) { derivedStateOf { place.list.firstVisibleItemIndex > 1 } }
+    val far by remember(place) { derivedStateOf { place.list.firstVisibleItemIndex > 1 } }
+    val away = far && !over
     // Its name and its icon make room for the way back, which comes from below.
     val word = animateFloatAsState(if (on && away) 1f else 0f, motion.defaultSpatialSpec(), label = "word")
     val sign = animateFloatAsState(if (on && away && !small) 1f else 0f, motion.defaultSpatialSpec(), label = "sign")
     val touch = remember { MutableInteractionSource() }
     val press = animateFloatAsState(if (touch.touched()) 0.9f else 1f, motion.fastSpatialSpec(), label = "press")
     val style = MaterialTheme.typography.labelLargeEmphasized
+    // Glass takes some of the contrast away.
+    val quiet = lerp(colors.onSurfaceVariant, colors.onSurface, 0.3f)
     Layout({
         Box(Modifier.graphicsLayer { scaleX = press.value * (1f + 0.6f * near() * (1f - near())); scaleY = scaleX }) {
-            Symbol(place.icon, size = ICON, tint = colors.onSurfaceVariant, modifier = Modifier.graphicsLayer { alpha = (2f - 2f * near()).coerceAtMost(1f) })
+            Symbol(place.icon, size = ICON, tint = quiet, modifier = Modifier.graphicsLayer { alpha = (2f - 2f * near()).coerceAtMost(1f) })
             Symbol(place.filled, size = ICON, tint = colors.onPrimaryContainer, modifier = Modifier.leaves { sign.value }.graphicsLayer { alpha = near() })
             Symbol(R.drawable.ic_arrow_upward, size = ICON, tint = colors.onPrimaryContainer, modifier = Modifier.comes { sign.value }.graphicsLayer { alpha = near() })
         }
         Layout({
-            val ink = { lerp(colors.onSurfaceVariant, colors.onPrimaryContainer, near()) }
+            val ink = { lerp(quiet, colors.onPrimaryContainer, near()) }
             BasicText(place.name, Modifier.leaves { word.value }, style, maxLines = 1, softWrap = false, color = ink)
             BasicText(place.back, Modifier.comes { word.value }, style, maxLines = 1, softWrap = false, color = ink)
         }, Modifier.graphicsLayer { scaleX = press.value; scaleY = scaleX; alpha = ((share() - 0.4f) / 0.6f).coerceIn(0f, 1f) }.clearAndSetSemantics {}) { texts, _ ->

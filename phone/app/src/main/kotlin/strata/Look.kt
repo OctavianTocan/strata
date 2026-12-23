@@ -3,10 +3,12 @@ package strata
 import android.text.format.DateFormat
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -138,6 +141,25 @@ fun kind(category: String): Kind = MaterialTheme.extra.run {
     }
 }
 
+/** A project looks the same everywhere. */
+@Composable
+@ReadOnlyComposable
+fun look(project: Project): Kind = MaterialTheme.extra.run {
+    val tint = listOf(peach, sage, plum, amber, teal)[project.color % COLORS]
+    Kind(ICONS[project.icon] ?: kind(project.category).icon, tint, if (tint === peach) MaterialTheme.colorScheme.primary else tint.on)
+}
+
+/** A piece of work looks like its project, and grey without one. */
+@Composable
+@ReadOnlyComposable
+fun look(piece: Piece): Kind = piece.project?.let { look(it) } ?: Kind(ICONS[piece.said?.icon] ?: kind(piece.category).icon, MaterialTheme.extra.stone)
+
+/** The shapes of the projects, from the first one on. */
+private val shapes by lazy { MaterialShapes.run { listOf(Cookie9Sided, Clover8Leaf, Cookie6Sided, Sunny, Cookie12Sided, Clover4Leaf, Cookie7Sided, SoftBurst, Flower) } }
+
+@Composable
+fun shape(project: Project?): Shape = if (project == null) CircleShape else shapes[project.number % shapes.size].toShape()
+
 /** An AI that a conversation was with. */
 class Ai(val name: String, val logo: Int, val color: Color)
 
@@ -176,13 +198,22 @@ fun LocalDate.begin(): Long = atTime(4, 0).atZone(ZoneId.systemDefault()).toEpoc
 
 private fun words(pattern: String) = DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)
 private val long = words("EEEE d MMMM")
-private val short = words("EEE d MMM")
 private val weekday = words("EEEE")
 private val named = words("MMMM")
-private val dated = words("d MMMM")
+
+// The parts of a short date stay on one line.
+private val short = words("EEE\u00A0d\u00A0MMM")
+private val dated = words("d\u00A0MMMM")
+private val brief = words("d\u00A0MMM")
+private val slim = words("EEE\u00A0d")
+
 fun LocalDate.title(): String = format(long)
 fun LocalDate.weekday(): String = format(weekday)
 fun LocalDate.dated(): String = format(dated)
+fun LocalDate.brief(): String = format(brief)
+
+/** "Wed 16" */
+fun LocalDate.slim(): String = format(slim)
 fun YearMonth.name(): String = format(named)
 
 private val hours24 = words("HH:mm")
@@ -191,8 +222,8 @@ private val half = words("a")
 
 /** "2:40 PM", "2:40 – 3:05 PM", "11:30 AM – 12:10 PM" or "14:40 – 15:05". */
 @Composable
-fun span(entry: Entry): String {
-    val (from, to) = listOf(entry.start, entry.end).map { Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()) }
+fun span(start: Long, end: Long = start): String {
+    val (from, to) = listOf(start, end).map { Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()) }
     val full = DateFormat.is24HourFormat(LocalContext.current)
     val (a, b) = from.format(half) to to.format(half)
     if (from.format(hours24) == to.format(hours24)) return if (full) from.format(hours24) else "${from.format(hours12)} $a"
@@ -227,13 +258,10 @@ fun ago(time: Long, now: Long): String {
     }
 }
 
+/** "12 min", "2 h" or "2 h 05". */
 fun duration(seconds: Long): String {
     val minutes = ((seconds + 30) / 60).coerceAtLeast(1)
-    return when {
-        minutes < 60 -> "$minutes min"
-        minutes % 60 == 0L -> "${minutes / 60}h"
-        else -> "${minutes / 60}h ${minutes % 60}m"
-    }
+    return if (minutes < 60) "$minutes\u00A0min" else if (minutes % 60 == 0L) "${minutes / 60}\u00A0h" else "${minutes / 60}\u00A0h\u00A0${"${minutes % 60}".padStart(2, '0')}"
 }
 
 /** Time that was spent on several entries at once counts only once. */
@@ -241,6 +269,10 @@ fun spent(entries: List<Entry>): Long {
     var until = 0L
     return entries.sortedBy { it.start }.sumOf { e -> (e.end - maxOf(e.start, until)).coerceAtLeast(0).also { until = maxOf(until, e.end) } }
 }
+
+/** How far down something of this [size] is in the middle of the first line of a text. */
+@Composable
+fun beside(style: TextStyle, size: Dp): Dp = with(LocalDensity.current) { (style.lineHeight.toDp() - size) / 2 }
 
 /** Text in a place that can't grow gets 1.3 times as large at most. */
 @Composable
