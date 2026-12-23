@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.util.lerp
+import kotlin.concurrent.thread
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -42,9 +45,6 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.concurrent.thread
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** A sheet of glass over the open screen. Always slides away, also when a button inside closes it. */
 @Composable
@@ -94,11 +94,9 @@ fun Drawer(close: () -> Unit, gap: Dp, side: Dp, content: @Composable ColumnScop
 fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) = Drawer(close, 12.dp, 12.dp) { shut ->
     val connected by app.link.connected.collectAsState()
     val refused by app.link.refused.collectAsState()
-    val update by app.updates.state.collectAsState()
     val colors = MaterialTheme.colorScheme
     val extra = MaterialTheme.extra
     val time = clock()
-    LaunchedEffect(Unit) { app.updates.check() }
     Text("Computers", Modifier.fillMaxWidth().padding(bottom = 4.dp).semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         var open by remember { mutableStateOf<String?>(null) }
@@ -142,16 +140,7 @@ fun Computers(app: App, hosts: List<Host>, add: () -> Unit, close: () -> Unit) =
             Badge(Tint(colors.primaryContainer, colors.onPrimaryContainer)) { Symbol(R.drawable.ic_add, tint = colors.onPrimaryContainer) }
         }) { Text("Add a computer", style = MaterialTheme.typography.titleMediumEmphasized) }
     }
-    Swap(update, Modifier.fillMaxWidth(), Alignment.Center) { new ->
-        if (new == null) Text("Strata ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth(), colors.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
-        else Row(Modifier.fillMaxWidth().background(extra.card, RoundedCornerShape(20.dp)).padding(start = 18.dp, top = 14.dp, end = 14.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(new.title(), style = MaterialTheme.typography.titleMediumEmphasized)
-                Quiet(new.name)
-            }
-            Go(app, new, Modifier.width(112.dp))
-        }
-    }
+    Text("Strata ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth(), colors.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
 }
 
 /** What the drawer says while a computer is added, and what the person can do. Without a button the phone is connecting. */

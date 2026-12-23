@@ -67,7 +67,7 @@ class Main : ComponentActivity() {
         app.visible = true
         work = CoroutineScope(Dispatchers.Default).launch {
             launch { app.link.live() }
-            launch { app.updates.check() }
+            launch { while (true) { app.updates.check(); delay(10 * 60_000) } }
         }
     }
 

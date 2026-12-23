@@ -6,9 +6,11 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,8 +19,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +35,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -44,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -51,7 +51,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -68,25 +67,32 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private enum class Screen { Invite, App }
 
 /** What both screens need before they can show anything. */
 private class Known(val hosts: List<Host>, val recent: List<Entry>, val week: List<Entry>)
 
+/** A newer version comes before everything else, from the first picture on. */
 @Composable
 fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = Look {
+    val update by app.updates.state.collectAsState()
+    updateTransition(update, "update").Crossfade(Modifier.fillMaxSize(), swift(), { it != null }) { if (it != null) Gate(app, it, ready) else Everything(app, offered, ready, answered) }
+}
+
+@Composable
+private fun Everything(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) {
     var computers by rememberSaveable { mutableStateOf(false) }
     var days by rememberSaveable { mutableStateOf(false) }
     var scan by rememberSaveable { mutableStateOf(false) }
@@ -112,24 +118,31 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
     val over by remember { derivedStateOf { left || aim != null } }
     /** How far the app is from Home to the timeline, whichever way it goes there. */
     fun along() = if (over) gone.value else pages.place
-    val timeline by remember { derivedStateOf { left || pages.currentPage == 1 } }
+    val here by remember { derivedStateOf { if (left) 1 else pages.currentPage } }
+    val timeline = here == 1
     val work = rememberCoroutineScope()
-    Ticks { timeline }
+    Ticks { here }
 
     val home = rememberLazyListState()
     val schedule = rememberLazyListState()
+    val places = remember { listOf(Place("Home", "Top", R.drawable.ic_home, R.drawable.ic_home_filled, home), Place("Timeline", "Today", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, schedule)) }
+    val reading = with(LocalDensity.current) { 10.dp.toPx() }.let { remember { Reading(it) } }
+    val small by remember { derivedStateOf { reading.on && places[here].list.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(here) { reading.on = false }
     fun go(page: Int) = work.launch {
+        reading.on = false
         snapshotFlow { over }.first { !it }
-        if (page != pages.targetPage) pages.glide(page) else (if (page == 0) home else schedule).rise()
+        if (page != pages.targetPage) pages.glide(page) else places[page].list.rise()
     }
     BackHandler(screen == Screen.App && timeline) { go(0) }
     // Lines stay short enough to read on a wide screen.
     val side = with(LocalDensity.current) { ((LocalWindowInfo.current.containerSize.width.toDp() - 640.dp) / 2).coerceAtLeast(16.dp) }
     val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val layer = rememberGraphicsLayer()
-    val under = remember { Under(layer) { listOf(home, schedule).map { it.firstVisibleItemIndex to it.firstVisibleItemScrollOffset } to pages.place + gone.value } }
+    val under = remember { Under(layer) { places.map { it.list.firstVisibleItemIndex to it.list.firstVisibleItemScrollOffset } to pages.place + gone.value } }
     CompositionLocalProvider(LocalUnder provides under) {
-        val covered = computers || days || scan || scanned != null || offered != null
+        val brought by app.updates.brought.collectAsState()
+        val covered = computers || days || scan || scanned != null || offered != null || brought.isNotEmpty()
         val scrim = MaterialTheme.extra.scrim
         val back = MaterialTheme.colorScheme.background
         // The whole page steps back a little while a drawer comes up, as far as the drawer is up.
@@ -139,7 +152,7 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
             scaleY = scaleX
             clip = up > 0f
             shape = RoundedCornerShape(31.dp * up)
-        }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+        }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier).nestedScroll(reading)) {
             Box(Modifier.fillMaxSize().recorded(under).background(back)) {
                 if (screen != null) LaunchedEffect(Unit) { ready() }
                 if (screen != null) Crossfade(screen, Modifier.fillMaxSize(), swift(), "screen") {
@@ -149,11 +162,8 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
                     val month by remember(lines) { derivedStateOf { YearMonth.from(lines.dayAt(schedule.firstVisibleItemIndex - 1) ?: LocalDate.now()) } }
                     val motion = MaterialTheme.motionScheme
                     val edge = with(LocalDensity.current) { 8.dp.roundToPx() }
-                    // Both screens share one header and one panel, so only what differs between them changes.
-                    Page(
-                        if (timeline) month.name() else today.weekday(), if (timeline) "${month.year}" else today.dated(), side, { far -> lerp(home.fold(far), schedule.fold(far), along()) },
-                        if (timeline) ({ days = true }) else null, days, { Round(R.drawable.ic_devices, "Computers", Modifier.onGloballyPositioned { button = it }, computers || added != null) { computers = true } },
-                    ) {
+                    val faces = listOf(Face(today.weekday(), today.dated(), home), Face(month.name(), "${month.year}", schedule, month.year * 12 + month.monthValue, days) { days = true })
+                    Page(faces, here, side, ::along, { Round(R.drawable.ic_devices, "Computers", Modifier.onGloballyPositioned { button = it }, computers || added != null) { computers = true } }) {
                         SharedTransitionLayout {
                             // An entry travels between its place on Home and its place on the timeline.
                             @Composable
@@ -201,9 +211,13 @@ fun Strata(app: App, offered: Code?, ready: () -> Unit, answered: () -> Unit) = 
             val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
             val panel = MaterialTheme.extra.panel
             if (known != null && screen != Screen.Invite) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(buttons * 1.5f).background(Brush.verticalGradient(0f to panel.copy(alpha = 0f), 0.4f to panel.copy(alpha = 0.9f), 1f to panel)))
-            if (screen == Screen.App) Dock(if (timeline) 1 else 0, ::along, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = below + 4.dp)) { go(it) }
+            if (screen == Screen.App) Dock(places, here, ::along, small, Modifier.align(Alignment.BottomCenter).padding(bottom = below + 4.dp)) { go(it) }
         }
         if (computers) Computers(app, known?.hosts.orEmpty(), { scan = true }) { computers = false }
+        if (brought.isNotEmpty() && screen == Screen.App) Drawer(app.updates::seen, 20.dp, 24.dp) {
+            Text("What's new", Modifier.fillMaxWidth().semantics { heading() }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
+            Brought(brought)
+        }
         if (days && lines != null) Days(lines, schedule, side) { days = false }
         AnimatedVisibility(scan, enter = fadeIn(swift()), exit = fadeOut(swift())) { Scan({ scan = false; scanned = it }) { scan = false } }
         (scanned ?: offered)?.let { code -> key(code) { Pair(app, code, agreed = scanned != null, { scan = true }, { added = it }) { scanned = null; answered() } } }
@@ -230,7 +244,7 @@ fun Round(icon: Int, says: String, modifier: Modifier = Modifier, held: Boolean 
 
 /** The main button of its place. It has no [text] while the phone works, and is then a wave: it flattens into a line, and the line starts to move. */
 @Composable
-fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: Dp = 56.dp, act: () -> Unit) {
+fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: Dp = 56.dp, got: Float? = null, act: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val flat by animateFloatAsState(if (text == null) 1f else 0f, swift(320), label = "flat")
     Box(modifier.fillMaxWidth(), Alignment.Center) {
@@ -252,7 +266,9 @@ fun Wide(text: String?, modifier: Modifier = Modifier, icon: Int? = null, high: 
         } else Box(Modifier.fillMaxWidth().height(high), Alignment.Center) {
             var moving by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { moving = true }
-            LinearWavyProgressIndicator(Modifier.fillMaxWidth(), amplitude = animateFloatAsState(if (moving) 1f else 0f, swift(400), label = "wave").value)
+            val high by animateFloatAsState(if (moving) 1f else 0f, swift(400), label = "wave")
+            val far by animateFloatAsState(got ?: 1f, WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "far")
+            if (got == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth(), amplitude = high) else LinearWavyProgressIndicator({ far }, Modifier.fillMaxWidth(), amplitude = { high })
         }
     }
 }
@@ -319,34 +335,60 @@ private suspend fun LazyListState.rise() {
     scrollToItem(0)
 }
 
+/** What the header says on one page, and what a tap on that does. The page scrolls its [list]. Of two titles the one with the higher [order] is the later one. It is [away] while something else shows it. */
+private class Face(val title: String, val more: String, val list: LazyListState, val order: Int = 0, val away: Boolean = false, val pick: (() -> Unit)? = null)
+
 /**
- * A large [title] with a second line over a panel. The header shrinks into one line, exactly as far as the list scrolls, which [fold] tells. The first thing in the list must leave [travel] free.
- * The title leads to something when there is a [pick]. It is [away] while something else shows it.
+ * The header of the [open] page over a panel with all of them. Between two pages one header leaves and the next one comes, as far as the app is [along].
+ * A header shrinks into one line, exactly as far as its list scrolls. The first thing in every list must leave [travel] free.
  */
 @Composable
-private fun Page(title: String, more: String, side: Dp, fold: (Float) -> Float, pick: (() -> Unit)?, away: Boolean, trail: @Composable () -> Unit, content: @Composable () -> Unit) {
+private fun Page(faces: List<Face>, open: Int, side: Dp, along: () -> Float, trail: @Composable () -> Unit, content: @Composable () -> Unit) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val far = with(LocalDensity.current) { travel.toPx() }
     val panel = MaterialTheme.extra.panel
-    Header(title, more, Modifier.padding(top = top), side, { fold(far) }, pick, away = away, trail = trail)
+    fun fold(): Float {
+        val i = along().toInt().coerceIn(0, faces.lastIndex - 1)
+        return lerp(faces[i].list.fold(far), faces[i + 1].list.fold(far), along() - i)
+    }
+    faces.forEachIndexed { i, face ->
+        face.list.Settle(far)
+        Header(
+            face.title, face.more, Modifier.padding(top = top).graphicsLayer {
+                val off = along() - i
+                alpha = (1f - 2f * abs(off)).coerceAtLeast(0f)
+                translationX = -off * 72.dp.toPx()
+            }.then(if (i == open) Modifier else Modifier.clearAndSetSemantics {}), side, { face.list.fold(far) }, face.pick, away = face.away, on = i == open, order = face.order,
+        ) { Spacer(Modifier.size(44.dp)) }
+    }
+    Box(Modifier.fillMaxWidth().padding(top = top + 6.dp, end = side), Alignment.TopEnd) { trail() }
     Box(Modifier.fillMaxSize().padding(top = top + 28.dp + with(LocalDensity.current) { 28.sp.toDp() }).graphicsLayer {
-        translationY = far * (1f - fold(far))
+        translationY = far * (1f - fold())
         clip = true
         shape = RoundedCornerShape(topStart = 31.dp, topEnd = 31.dp)
-    }.background(panel)) { Box(Modifier.fillMaxSize().graphicsLayer { translationY = far * (fold(far) - 1f) }) { content() } }
+    }.background(panel)) { Box(Modifier.fillMaxSize().graphicsLayer { translationY = far * (fold() - 1f) }) { content() } }
+}
+
+/** Its header never stops halfway. It goes on to the nearer end. */
+@Composable
+private fun LazyListState.Settle(far: Float) = LaunchedEffect(this, far) {
+    snapshotFlow { isScrollInProgress }.filter { !it }.collect {
+        val at = firstVisibleItemScrollOffset
+        if (firstVisibleItemIndex == 0 && at > 0 && at < far - 1f) launch { animateScrollBy(if (at < far / 2) -at.toFloat() else far - at, spring(1f, 500f)) }
+    }
 }
 
 /** [fold] goes from 0, where the second line stands below the title, to 1, where both are one line. A tap on the title [does] what [pick] does. */
 @Composable
-fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: Float = 0f, away: Boolean = false, trail: @Composable () -> Unit) {
+fun Header(title: String, more: String, modifier: Modifier, side: Dp, fold: () -> Float, pick: (() -> Unit)?, does: String = "Go to a day", turn: Float = 0f, away: Boolean = false, on: Boolean = true, order: Int = 0, trail: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val quiet = if (pick == null) Modifier else Modifier.clearAndSetSemantics {}
     val seen = if (away) 0f else 1f
     val leads by animateFloatAsState(if (pick == null) 0f else 1f, swift(), label = "leads")
     Layout({
-        Box(if (pick == null) Modifier else Modifier.pressable(16.dp, 16.dp, Color.Transparent, colors.onSurface.copy(alpha = 0.1f), label = does, on = !away, act = pick).semantics { contentDescription = "$title $more"; heading() })
-        Swap(title, Modifier.graphicsLayer { val size = lerp(1f, SMALL, fold()); scaleX = size; scaleY = size; transformOrigin = TransformOrigin(0f, 0f); alpha = seen }) {
+        Box(if (pick == null || !on) Modifier else Modifier.pressable(16.dp, 16.dp, Color.Transparent, colors.onSurface.copy(alpha = 0.1f), label = does, on = !away, act = pick).semantics { contentDescription = "$title $more"; heading() })
+        Swap(title, Modifier.graphicsLayer { val size = lerp(1f, SMALL, fold()); scaleX = size; scaleY = size; transformOrigin = TransformOrigin(0f, 0f); alpha = seen }, order = order) {
             Text(it, quiet.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.headlineLargeEmphasized)
         }
         Swap(more, Modifier.graphicsLayer { alpha = seen * (1f - fold() / 0.75f).coerceAtLeast(0f) }) { Text(it, quiet, colors.onSurfaceVariant, maxLines = 1, style = type.bodyLarge) }
@@ -388,39 +430,6 @@ private operator fun <T> List<T>.component6() = this[5]
 
 /** Lets an entry with this key and shape travel to the other screen, where the same key stands. */
 typealias Trip = @Composable (String, Shape) -> Modifier
-
-/** Leads through the app. One pill lies below the names and goes with the pages, also while a finger moves them. */
-@Composable
-private fun Dock(open: Int, along: () -> Float, modifier: Modifier, go: (Int) -> Unit) {
-    val pill = MaterialTheme.colorScheme.primaryContainer
-    Box(modifier.glass(RoundedCornerShape(30.dp), MaterialTheme.extra.dock, 12.dp, Shadow(18.dp, MaterialTheme.extra.lift, offset = DpOffset(0.dp, 6.dp)), depth = 12.dp).padding(6.dp)) {
-        Row(Modifier.width(IntrinsicSize.Max).selectableGroup().drawBehind {
-            val wide = size.width / 2
-            drawRoundRect(pill, Offset(wide * along(), 0f), Size(wide, size.height), CornerRadius(size.height / 2))
-        }) {
-            Tab(0, open, along, "Home", R.drawable.ic_home, R.drawable.ic_home_filled, go)
-            Tab(1, open, along, "Timeline", R.drawable.ic_view_agenda, R.drawable.ic_view_agenda_filled, go)
-        }
-    }
-}
-
-/** Leads to a [page]. Once that is open, it leads back to its start. */
-@Composable
-private fun RowScope.Tab(page: Int, open: Int, along: () -> Float, name: String, icon: Int, filled: Int, go: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val near = 1f - abs(along() - page).coerceAtMost(1f)
-    val ink = lerp(colors.onSurfaceVariant, colors.onPrimaryContainer, near)
-    Row(
-        Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(open == page, role = Role.Tab) { go(page) }.padding(start = 16.dp, end = 20.dp),
-        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
-    ) {
-        Box {
-            Symbol(icon, size = 22.dp, tint = ink)
-            Symbol(filled, size = 22.dp, tint = ink, modifier = Modifier.graphicsLayer { alpha = near })
-        }
-        Snug { Text(name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLargeEmphasized) }
-    }
-}
 
 // The first screen, before a computer is known.
 
@@ -492,7 +501,7 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
     val (recent, week) = known.recent to known.week
     // The first thing from each computer, then the second. More would hide the rest of the screen.
     val steps = remember(known) { (0..3).flatMap { i -> known.hosts.mapNotNull { it.next.getOrNull(i) } }.take(3) }
-    val notes = notes(app, known.hosts, computers)
+    val notes = notes(app, known.hosts)
     val projects = remember(week) { week.filter { it.project.isNotEmpty() }.groupBy { it.project.lowercase() }.values.sortedByDescending { p -> p.maxOf { it.end } }.take(6).map { p ->
         Project(p.maxBy { it.end }.project, p.groupBy { it.category }.maxBy { spent(it.value) }.key, spent(p))
     } }
@@ -503,7 +512,7 @@ private fun Home(app: App, known: Known, today: LocalDate, list: LazyListState, 
         item("start") { Spacer(Modifier.height(travel)) }
         item("notes") {
             Grow(notes, Modifier.fillMaxWidth(), { all -> all.map { it.key } }) { all ->
-                Column(Modifier.padding(horizontal = side).padding(top = if (all.isEmpty()) 0.dp else 16.dp), Arrangement.spacedBy(12.dp)) { all.forEach { Notice(it) } }
+                Column(Modifier.padding(horizontal = side).padding(top = if (all.isEmpty()) 0.dp else 16.dp), Arrangement.spacedBy(12.dp)) { all.forEach { Notice(it, computers) } }
             }
         }
         fun section(title: String, first: Boolean = false) = item(title) {
@@ -566,67 +575,36 @@ private fun Shares(kinds: List<Pair<String, Long>>) = Column(Modifier.fillMaxWid
     }
 }
 
-/** Something the person should know. [act] is what a tap on it does, and [button] what stands below it. */
-private class Note(val key: String, val title: String, val text: String, val act: (() -> Unit)? = null, val button: @Composable (() -> Unit)? = null)
+/** Something the person should know. */
+private class Note(val key: String, val title: String, val text: String)
 
 /** Says what is wrong, so that an old timeline never looks like a quiet day. */
 @Composable
-private fun notes(app: App, hosts: List<Host>, computers: () -> Unit): List<Note> {
+private fun notes(app: App, hosts: List<Host>): List<Note> {
     val refused by app.link.refused.collectAsState()
     val connected by app.link.connected.collectAsState()
-    val update by app.updates.state.collectAsState()
     val time = clock()
     // Every connection starts anew when the app opens. That takes a moment and is nothing to warn about.
     val life = LocalLifecycleOwner.current
     val waited by produceState(false, life) {
         life.repeatOnLifecycle(Lifecycle.State.STARTED) { try { delay(6000); value = true; awaitCancellation() } finally { value = false } }
     }
-    return listOfNotNull(update).map { new -> Note("update", new.title(), new.text()) { Go(app, new) } } + hosts.flatMap { host ->
+    return hosts.flatMap { host ->
         when {
-            host.id in refused -> listOf(Note(host.id, "${host.name} no longer knows this phone", "Add it again to see its new entries.", computers))
+            host.id in refused -> listOf(Note(host.id, "${host.name} no longer knows this phone", "Add it again to see its new entries."))
             waited && host.id !in connected && host.seen in 1..<time - 3600 ->
-                listOf(Note(host.id, "${host.name} is out of reach", "Last connected ${ago(host.seen, time)}. New entries arrive when it is awake.", computers))
-            else -> host.trouble.mapIndexed { i, it -> Note("${host.id} $i", "${host.name} needs a look", it, computers) }
+                listOf(Note(host.id, "${host.name} is out of reach", "Last connected ${ago(host.seen, time)}. New entries arrive when it is awake."))
+            else -> host.trouble.mapIndexed { i, it -> Note("${host.id} $i", "${host.name} needs a look", it) }
         }
     }
 }
 
 @Composable
-private fun Notice(note: Note) = Column(
-    Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).then(note.act?.let { Modifier.clickable(onClickLabel = "Show the computers", onClick = it) } ?: Modifier).padding(20.dp),
-    Arrangement.spacedBy(16.dp),
-) {
-    Swap(note.title to note.text, Modifier.fillMaxWidth()) { (title, text) ->
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
-            Quiet(text)
-        }
+private fun Notice(note: Note, computers: () -> Unit) = Swap(
+    note.title to note.text, Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).clickable(onClickLabel = "Show the computers", onClick = computers).padding(20.dp),
+) { (title, text) ->
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
+        Quiet(text)
     }
-    note.button?.invoke()
-}
-
-fun Update.title() = when (phase) {
-    Phase.Ready -> "A new version is ready"
-    Phase.Asking -> "Allow updates first"
-    Phase.Installing -> "Installing"
-    Phase.Failed -> "The update did not install"
-}
-
-private fun Update.text() = when (phase) {
-    Phase.Ready -> "It takes a few seconds and keeps everything."
-    Phase.Asking -> "Android asks once before Strata may update itself."
-    Phase.Installing -> "Strata closes when it is done. Open it again then."
-    Phase.Failed -> "The current version keeps working."
-}
-
-/** The button that brings the new version one step further. */
-@Composable
-fun Go(app: App, new: Update, modifier: Modifier = Modifier) {
-    val work = rememberCoroutineScope()
-    LifecycleResumeEffect(Unit) {
-        work.launch { app.updates.resume() }
-        onPauseOrDispose { }
-    }
-    val text = when (new.phase) { Phase.Ready -> "Install"; Phase.Asking -> "Open"; Phase.Installing -> null; Phase.Failed -> "Retry" }
-    Wide(text, modifier, high = 44.dp) { if (new.phase == Phase.Asking) app.updates.allow() else work.launch { app.updates.install() } }
 }

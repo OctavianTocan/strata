@@ -7,6 +7,7 @@ import android.graphics.Shader
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -55,6 +56,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -65,17 +67,24 @@ import kotlinx.coroutines.launch
 /** Starts fast and settles softly. Everything that moves here answers the person, so it is short and they can always act before it ends. */
 fun <T> swift(millis: Int = 250) = tween<T>(millis, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
 
-/** One thing makes room for the next in the same place. The first is nearly gone before the second comes, so two texts never lie over each other. */
+/**
+ * One thing makes room for the next in the same place. The first is nearly gone before the second comes, so two texts never lie over each other.
+ * Things with an [order] roll by like in a list that goes back in time: the earlier one comes from below, and the later one from above.
+ */
 @Composable
-fun <T> Swap(now: T, modifier: Modifier = Modifier, align: Alignment = Alignment.TopStart, content: @Composable (T) -> Unit) = AnimatedContent(
-    now, modifier, { fadeIn(tween(180, 70)) togetherWith fadeOut(tween(80)) using SizeTransform(clip = false) { _, _ -> swift() } }, align, "swap",
-) { content(it) }
+fun <T> Swap(now: T, modifier: Modifier = Modifier, align: Alignment = Alignment.TopStart, order: Int = 0, content: @Composable (T) -> Unit) = AnimatedContent(
+    now to order, modifier, {
+        val way = initialState.second.compareTo(targetState.second)
+        val roll = spring(0.8f, 500f, IntOffset.VisibilityThreshold)
+        (fadeIn(tween(180, 70)) + slideInVertically(roll) { way * it / 2 }) togetherWith (fadeOut(tween(80)) + slideOutVertically(roll) { -way * it / 2 }) using SizeTransform(clip = false) { _, _ -> swift() }
+    }, align, "swap", { it.first },
+) { content(it.first) }
 
 /** Where the pages stand, so 0.5 is halfway from the first to the second. */
 val PagerState.place get() = currentPage + currentPageOffsetFraction
 
 /** Comes to rest without a bounce, and takes over the speed of the finger. */
-private val rest = spring(1f, 300f, 0.5f)
+private val rest = spring(1f, 380f, 0.5f)
 
 /** Moves to a page as if a finger had pushed it there. */
 suspend fun PagerState.glide(page: Int) = animateScrollToPage(page, animationSpec = rest)

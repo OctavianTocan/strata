@@ -28,7 +28,7 @@ Setup signs you in, asks what to read, starts Strata at login and shows a code f
 
 ## Phone
 
-Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. The app finds its own updates after that.
+Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. After that, the app offers each new version by itself, and is updated before you go on.
 
 ## Server
 
@@ -38,7 +38,7 @@ The server runs the relay and builds the phone app. Any Debian or Ubuntu machine
 server/setup <your server>
 ```
 
-It needs a Java 21 development kit, git and an Android SDK in `~/Android/Sdk`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version.
+It needs a Java 21 development kit, git and an Android SDK in `~/Android/Sdk`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version. Lines that start with `- ` in the messages of commits to `phone` are what the app shows as new.
 
 The word that computers use to reach the relay is in `~/strata/token`. Keep a copy of `~/strata/signing`: phones only accept updates signed with that key.
 

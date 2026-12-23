@@ -207,6 +207,13 @@ fun LocalDate.before(today: LocalDate): String = when (this) {
     else -> "${format(short)}, "
 }
 
+/** "Today", "Yesterday" or "Thursday 18 December". */
+fun LocalDate.near(today: LocalDate): String = when (this) {
+    today -> "Today"
+    today.minusDays(1) -> "Yesterday"
+    else -> title()
+}
+
 /** "12 min ago", "3 hours ago", "on Sunday" or "on Thu 3 Dec". */
 fun ago(time: Long, now: Long): String {
     val minutes = (now - time) / 60
