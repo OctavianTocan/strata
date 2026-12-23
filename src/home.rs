@@ -1,5 +1,5 @@
 //! Suggests what to do next, from the last few days.
-use crate::{chatgpt, model, store::{Store, now}};
+use crate::{model, store::{Store, now}};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -13,7 +13,7 @@ Answer only with JSON: {\"next\":[{\"title\":\"what to do, up to 10 words, start
 pub async fn watch(store: Arc<Store>) -> Result<()> {
     let mut seen = 0;
     loop {
-        let newest = store.newest_seq()?;
+        let newest = store.newest_end()?;
         if newest == seen {
             tokio::time::sleep(Duration::from_secs(60)).await;
             continue;
@@ -36,8 +36,8 @@ async fn suggest(store: &Store) -> Result<()> {
         let when = chrono::DateTime::from_timestamp(e.start, 0).unwrap_or_default().with_timezone(&chrono::Local);
         format!("{} [{}] {}: {}", when.format("%a %H:%M"), e.project, e.title, e.summary)
     }).collect();
-    let rules = format!("{PROMPT}\n{}\n{}", model::STYLE, model::names(store)?);
-    let answer = chatgpt::ask(&rules, &lines.join("\n"), &[]).await?;
+    let rules = format!("{PROMPT}\n{}", model::names(store)?);
+    let answer = model::ask(store, &rules, &lines.join("\n"), &[]).await?;
     let next: Vec<Value> = answer["next"].as_array().into_iter().flatten().take(5)
         .map(|n| json!({"title": model::text(n, "title"), "why": model::text(n, "why"), "project": model::project(n)}))
         .collect();

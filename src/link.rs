@@ -1,8 +1,10 @@
 //! The private link to the phone. Phones call; this side answers only phones that were paired.
 //!
 //! The phone opens one stream and sends one line: `{"have": <last seq it has>, "name": "...", "code": "<only when pairing>"}`.
-//! This side then sends lines for as long as the phone stays: `{"status": {...}}` and `{"entry": {...}}`.
-use crate::{config::{self, Config}, store::{Store, now}};
+//! With `"work"` it passes on the pieces of work that are going on at the person's other computers, and with `"words"` what the
+//! person wants Luna to know about how to write. It only does so when the status had `words` in it.
+//! This side then sends lines for as long as the phone stays: `{"status": {...}}`, `{"entry": {...}}` and `{"work": {...}}`.
+use crate::{config::{self, Config}, model, store::{Store, now}};
 use anyhow::{Context, Result, bail};
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey, endpoint::{Incoming, presets}};
 use iroh_relay::{RelayConfig, RelayQuicConfig};
@@ -48,7 +50,7 @@ pub async fn serve(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
 async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()> {
     let connection = tokio::time::timeout(Duration::from_secs(15), incoming).await??;
     let (mut send, mut recv) = tokio::time::timeout(Duration::from_secs(15), connection.accept_bi()).await??;
-    let hello = tokio::time::timeout(Duration::from_secs(15), recv.read_to_end(1000)).await??;
+    let hello = tokio::time::timeout(Duration::from_secs(15), recv.read_to_end(100_000)).await??;
     let hello: Value = serde_json::from_slice(&hello)?;
     let phone = connection.remote_id().to_string();
     if let Some(code) = hello["code"].as_str()
@@ -64,6 +66,13 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
         return Ok(());
     }
 
+    if hello["work"].as_array().is_some_and(|w| !w.is_empty()) {
+        store.set_note("others", &hello["work"].to_string())?;
+    }
+    if hello["words"]["at"].as_i64() > model::words(store)?["at"].as_i64() {
+        store.set_note("words", &hello["words"].to_string())?;
+    }
+
     let mut have = hello["have"].as_i64().unwrap_or(0);
     let mut changes = store.changes();
     let mut told = String::new();
@@ -75,10 +84,10 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
             told = status;
         }
         loop {
-            let entries = store.after(have)?;
-            let Some(last) = entries.last() else { break };
-            have = last.seq;
-            let lines: String = entries.iter().map(|e| format!("{}\n", json!({"entry": e}))).collect();
+            let changes = store.after(have)?;
+            let Some(last) = changes.last() else { break };
+            have = last.0;
+            let lines: String = changes.iter().map(|(_, line)| format!("{line}\n")).collect();
             send.write_all(lines.as_bytes()).await?;
         }
         tokio::select! {
@@ -97,7 +106,7 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
 /// What the phone shows about this computer besides its entries.
 fn status(store: &Store, config: &Config) -> Result<String> {
     let next: Value = store.note("next")?.and_then(|n| serde_json::from_str(&n).ok()).unwrap_or(json!([]));
-    Ok(json!({"status": {"name": config.name, "next": next, "trouble": store.troubles()?}}).to_string())
+    Ok(json!({"status": {"name": config.name, "next": next, "trouble": store.troubles()?, "words": model::words(store)?}}).to_string())
 }
 
 /// True when this is the code on the screen right now. A code works once, and a wrong guess ends it too.

@@ -179,15 +179,19 @@ async fn access(refresh: bool) -> Result<String> {
 }
 
 /// Asks Luna, without thinking, and returns the JSON object in the answer.
-pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]]) -> Result<Value> {
+pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) -> Result<Value> {
     let mut content = vec![json!({"type": "input_text", "text": text})];
     for jpeg in jpegs {
         let data = format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg));
         content.push(json!({"type": "input_image", "image_url": data}));
     }
+    let mut input = vec![json!({"role": "user", "content": content})];
+    if !last.is_empty() {
+        input.push(json!({"role": "developer", "content": [{"type": "input_text", "text": last}]}));
+    }
     let body = json!({
         "model": MODEL, "reasoning": {"effort": "none"}, "store": false, "stream": true,
-        "instructions": instructions, "input": [{"role": "user", "content": content}],
+        "instructions": instructions, "input": input,
     });
     let mut answer = send(&body, false).await?;
     if answer.status() == 401 {

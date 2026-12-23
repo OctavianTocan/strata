@@ -2,7 +2,8 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use std::{sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 use tokio::sync::watch;
 
 pub fn now() -> i64 {
@@ -25,7 +26,26 @@ pub struct Entry {
     pub source: String,
     /// The AIs that ran in a T3 Code conversation, as T3 Code calls them: "codex,claudeAgent".
     pub ai: String,
+    /// The piece of work this is a step of, or nothing.
+    pub work: String,
     /// The entry was replaced or removed.
+    pub gone: bool,
+}
+
+/// A piece of work: entries with one goal, gathered under a name. Phones get these like entries.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Work {
+    pub seq: i64,
+    pub id: String,
+    pub name: String,
+    /// One sentence on where it stands.
+    pub now: String,
+    pub project: String,
+    /// One of `work::ICONS`.
+    pub icon: String,
+    /// When these words were written. Two computers can work on the same thing, and then the newest words count.
+    pub at: i64,
     pub gone: bool,
 }
 
@@ -70,8 +90,12 @@ pragma synchronous = normal;
 create table if not exists entry (
   id text primary key, seq integer not null unique, start integer not null, end integer not null, title text not null,
   summary text not null, project text not null, category text not null, source text not null, gone integer not null,
-  ai text not null default '');
+  ai text not null default '', work text not null default '');
 create index if not exists entry_start on entry (start);
+create table if not exists work (
+  id text primary key, seq integer not null unique, name text not null, now text not null, project text not null,
+  icon text not null, at integer not null, gone integer not null);
+create table if not exists look (day integer primary key, seq integer not null, at integer not null);
 create table if not exists stretch (
   key text primary key, source text not null, conversation text not null, place text not null,
   offset integer not null, start integer not null, last integer not null, done integer not null,
@@ -86,8 +110,24 @@ fn entry(r: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         id: r.get("id")?, seq: r.get("seq")?, start: r.get("start")?, end: r.get("end")?, title: r.get("title")?,
         summary: r.get("summary")?, project: r.get("project")?, category: r.get("category")?, source: r.get("source")?,
-        ai: r.get("ai")?, gone: r.get("gone")?,
+        ai: r.get("ai")?, work: r.get("work")?, gone: r.get("gone")?,
     })
+}
+
+fn work(r: &Row) -> rusqlite::Result<Work> {
+    Ok(Work {
+        id: r.get("id")?, seq: r.get("seq")?, name: r.get("name")?, now: r.get("now")?, project: r.get("project")?,
+        icon: r.get("icon")?, at: r.get("at")?, gone: r.get("gone")?,
+    })
+}
+
+fn rows<T>(db: &Connection, sql: &str, p: impl rusqlite::Params, read: impl Fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>> {
+    Ok(db.prepare(sql)?.query_map(p, |r| read(r))?.collect::<Result<_, _>>()?)
+}
+
+/// Entries and pieces of work count their changes together.
+fn newest(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("select max((select coalesce(max(seq), 0) from entry), (select coalesce(max(seq), 0) from work))", [], |r| r.get(0))
 }
 
 fn stretch(r: &Row) -> rusqlite::Result<Stretch> {
@@ -102,9 +142,11 @@ impl Store {
         let db = Connection::open(crate::config::dir().join("strata.db"))?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
         db.execute_batch(SCHEMA)?;
-        // The first versions did not note which AI ran.
-        if db.prepare("select ai from entry").is_err() {
-            db.execute_batch("alter table entry add column ai text not null default ''")?;
+        // The first versions noted neither which AI ran nor pieces of work.
+        for column in ["ai", "work"] {
+            if db.prepare(&format!("select {column} from entry")).is_err() {
+                db.execute_batch(&format!("alter table entry add column {column} text not null default ''"))?;
+            }
         }
         Ok(Self { db: Mutex::new(db), changed: watch::channel(0).0 })
     }
@@ -114,14 +156,14 @@ impl Store {
         self.changed.subscribe()
     }
 
-    /// Removes the entries in `gone` and adds or replaces those in `new`, all at once.
+    /// Removes the entries in `gone` and adds or replaces those in `new`, all at once. One that is replaced stays in its piece of work.
     pub fn put(&self, gone: &[String], new: &[Entry]) -> Result<()> {
         if gone.is_empty() && new.is_empty() {
             return Ok(());
         }
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
-        let mut seq: i64 = tx.query_row("select coalesce(max(seq), 0) from entry", [], |r| r.get(0))?;
+        let mut seq = newest(&tx)?;
         for id in gone.iter().filter(|id| !new.iter().any(|e| e.id == **id)) {
             seq += 1;
             tx.execute("update entry set gone = 1, title = '', summary = '', seq = ?2 where id = ?1", params![id, seq])?;
@@ -129,8 +171,11 @@ impl Store {
         for e in new {
             seq += 1;
             tx.execute(
-                "insert or replace into entry (id, seq, start, end, title, summary, project, category, source, ai, gone)
-                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
+                "insert into entry (id, seq, start, end, title, summary, project, category, source, ai, gone)
+                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
+                 on conflict (id) do update set seq = excluded.seq, start = excluded.start, end = excluded.end, title = excluded.title,
+                 summary = excluded.summary, project = excluded.project, category = excluded.category, source = excluded.source,
+                 ai = excluded.ai, gone = 0",
                 params![e.id, seq, e.start, e.end, e.title, e.summary, e.project, e.category, e.source, e.ai],
             )?;
         }
@@ -141,14 +186,21 @@ impl Store {
     }
 
     fn entries(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Entry>> {
-        let db = self.db.lock().unwrap();
-        let rows = db.prepare(sql)?.query_map(p, entry)?.collect::<Result<_, _>>()?;
-        Ok(rows)
+        rows(&self.db.lock().unwrap(), sql, p, entry)
     }
 
-    /// Changes a phone has not seen yet, oldest change first.
-    pub fn after(&self, seq: i64) -> Result<Vec<Entry>> {
-        self.entries("select * from entry where seq > ?1 order by seq limit 500", [seq])
+    /// Changes a phone has not seen yet, oldest first: the number of each change, and the line for the phone.
+    pub fn after(&self, seq: i64) -> Result<Vec<(i64, Value)>> {
+        let mut db = self.db.lock().unwrap();
+        // Both lists have to come from the same moment, or a change made in between would never be sent.
+        let tx = db.transaction()?;
+        let entries = rows(&tx, "select * from entry where seq > ?1 order by seq limit 500", [seq], entry)?;
+        let works = rows(&tx, "select * from work where seq > ?1 order by seq limit 500", [seq], work)?;
+        let entries = entries.iter().map(|e| (e.seq, json!({"entry": e})));
+        let mut all: Vec<_> = entries.chain(works.iter().map(|w| (w.seq, json!({"work": w})))).collect();
+        all.sort_by_key(|c| c.0);
+        all.truncate(500);
+        Ok(all)
     }
 
     pub fn between(&self, from: i64, to: i64) -> Result<Vec<Entry>> {
@@ -174,15 +226,65 @@ impl Store {
 
     /// Project names already in use, so that new entries reuse them.
     pub fn projects(&self) -> Result<Vec<String>> {
-        let db = self.db.lock().unwrap();
-        let sql = "select project from entry where gone = 0 and project != '' group by project order by max(start) desc limit 40";
-        let rows = db.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        Ok(rows)
+        let sql = "select project from (select project, start from entry where gone = 0 union all select project, at from work where gone = 0)
+                   where project != '' group by project order by max(start) desc limit 40";
+        rows(&self.db.lock().unwrap(), sql, [], |r| r.get(0))
     }
 
-    /// Grows whenever any entry changes.
-    pub fn newest_seq(&self) -> Result<i64> {
-        Ok(self.db.lock().unwrap().query_row("select coalesce(max(seq), 0) from entry", [], |r| r.get(0))?)
+    /// Grows whenever something new was done.
+    pub fn newest_end(&self) -> Result<i64> {
+        Ok(self.db.lock().unwrap().query_row("select coalesce(max(end), 0) from entry where gone = 0", [], |r| r.get(0))?)
+    }
+
+    /// When each entry began, and the number of its last change.
+    pub fn starts(&self) -> Result<Vec<(i64, i64)>> {
+        rows(&self.db.lock().unwrap(), "select start, seq from entry where gone = 0", [], |r| Ok((r.get(0)?, r.get(1)?)))
+    }
+
+    /// Pieces of work with a step in this period, the last one worked on first.
+    pub fn works(&self, from: i64, to: i64) -> Result<Vec<Work>> {
+        let sql = "select w.* from work w join entry e on e.work = w.id where w.gone = 0 and e.gone = 0 and e.start >= ?1 and e.start < ?2
+                   group by w.id order by max(e.end) desc";
+        rows(&self.db.lock().unwrap(), sql, [from, to], work)
+    }
+
+    /// For each day that was looked through, by when it begins: the last change seen then, and when that was.
+    pub fn looks(&self) -> Result<HashMap<i64, (i64, i64)>> {
+        let all = rows(&self.db.lock().unwrap(), "select day, seq, at from look", [], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(all.into_iter().collect())
+    }
+
+    /// Keeps what a look through one day brought: new words for pieces of work, and the entries that moved, each with its piece of work.
+    /// `seen` is the last change of that day the look knew about.
+    pub fn gather(&self, day: (i64, i64), seen: i64, works: &[Work], moved: &[(String, String)]) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let mut seq = newest(&tx)?;
+        let newer: i64 = tx.query_row(
+            "select count(*) from entry where gone = 0 and start >= ?1 and start < ?2 and seq > ?3", [day.0, day.1, seen], |r| r.get(0))?;
+        for w in works {
+            seq += 1;
+            tx.execute(
+                "insert or replace into work (id, seq, name, now, project, icon, at, gone) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+                params![w.id, seq, w.name, w.now, w.project, w.icon, w.at],
+            )?;
+        }
+        for (id, work) in moved {
+            seq += 1;
+            tx.execute("update entry set work = ?2, seq = ?3 where id = ?1 and gone = 0", params![id, work, seq])?;
+        }
+        let sql = "select id from work where gone = 0 and not exists (select 1 from entry e where e.work = work.id and e.gone = 0)";
+        for id in rows(&tx, sql, [], |r| r.get::<_, String>(0))? {
+            seq += 1;
+            tx.execute("update work set gone = 1, name = '', now = '', seq = ?2 where id = ?1", params![id, seq])?;
+        }
+        // Something written while Luna was thinking still has to be looked at.
+        let seq = if newer > 0 { seen } else { seq };
+        tx.execute("insert or replace into look values (?1, ?2, ?3)", [day.0, seq, now()])?;
+        tx.commit()?;
+        drop(db);
+        self.changed.send_modify(|n| *n += 1);
+        Ok(())
     }
 
     /// Notes when a stretch last had a message. Known stretches keep their progress.

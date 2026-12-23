@@ -107,9 +107,9 @@ Answer only with JSON: {\"same\":false,\"title\":\"up to 8 words\",\"summary\":\
             None => "There is no previous entry.".into(),
         };
         let text = format!("{before}\nThe pictures were taken at {}.", times.join(", "));
-        let rules = format!("{PROMPT}\n{}\n{}", model::STYLE, model::names(store)?);
+        let rules = format!("{PROMPT}\n{}", model::names(store)?);
         let jpegs: Vec<&[u8]> = chosen.iter().map(|p| p.jpeg.as_slice()).collect();
-        let v = chatgpt::ask(&rules, &text, &jpegs).await?;
+        let v = model::ask(store, &rules, &text, &jpegs).await?;
         let entry = model::entry(&v, "Screen").ok_or_else(|| chatgpt::Trouble::Answer("no title".into()))?;
         let (id, start) = match last.filter(|_| v["same"] == true) {
             Some(e) => (e.id, e.start),

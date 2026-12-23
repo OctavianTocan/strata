@@ -14,6 +14,7 @@ mod screen;
 mod screen_mac;
 mod setup;
 mod store;
+mod work;
 
 use anyhow::{Context, Result, bail};
 use config::Config;
@@ -97,9 +98,9 @@ async fn run() -> Result<()> {
     println!("strata {} started on {}", env!("CARGO_PKG_VERSION"), config.name);
     #[cfg(target_os = "macos")]
     if config.screen && screen::allowed() {
-        let work = work(store.clone(), config);
+        let all = everything(store.clone(), config);
         tokio::spawn(async {
-            if let Err(e) = work.await {
+            if let Err(e) = all.await {
                 eprintln!("Error: {e:?}");
             }
             std::process::exit(1);
@@ -108,15 +109,16 @@ async fn run() -> Result<()> {
         menu_mac::show(store);
         return Ok(());
     }
-    work(store, config).await
+    everything(store, config).await
 }
 
-async fn work(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
+async fn everything(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
     tokio::try_join!(
         link::serve(store.clone(), config.clone()),
         screen::watch(store.clone(), config.clone()),
         conversations::watch(store.clone(), config.clone()),
         memory::watch(store.clone()),
+        work::watch(store.clone()),
         home::watch(store.clone()),
     )?;
     Ok(())

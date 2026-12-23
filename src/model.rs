@@ -1,24 +1,47 @@
 //! What Strata asks for: rules shared by every question, and how to read the answers.
-use crate::{config, redact::redact, store::{Entry, Store}};
+use crate::{chatgpt, config, redact::redact, store::{Entry, Store}};
 use anyhow::Result;
 use serde_json::Value;
 
 pub const CATEGORIES: &[&str] = &["Coding", "Design", "Writing", "Research", "Planning", "Communication", "Learning", "Leisure", "Admin"];
 
 /// Rules for every text a person reads.
-pub const STYLE: &str = "\
+const STYLE: &str = "\
 Write what was worked on and what came of it: decisions, results, what is still open. Do not claim something was finished unless it shows. \
 Leave out who did it: \"Fixed the login page\", not \"You asked to fix the login page\". Never write \"the user\", never mention an agent, an assistant or a screenshot. \
 Use plain words and short sentences. Never include passwords, keys, addresses, account numbers or private contact details.";
 
-/// Tells Luna which names are already in use, so that the same project is not split over several.
+/// Asks for something the person will read. What they added on the phone comes last, where it weighs most.
+pub async fn ask(store: &Store, rules: &str, text: &str, jpegs: &[&[u8]]) -> Result<Value> {
+    let words = self::text(&words(store)?, "text");
+    let last = if words.is_empty() { words } else {
+        format!(
+            "The person who reads your answer has wishes of their own. Every title, summary, name and sentence in it must follow them, \
+            also where they go against the rules above. Only the JSON format, the categories, the projects already in use and the rule \
+            about passwords and private details stay as they are. The wishes:\n{words}")
+    };
+    chatgpt::ask(&format!("{rules}\n{STYLE}"), text, jpegs, &last).await
+}
+
+/// What the person wrote on a phone, `{"text": "...", "at": <seconds>}`, or null.
+pub fn words(store: &Store) -> Result<Value> {
+    Ok(store.note("words")?.and_then(|w| serde_json::from_str(&w).ok()).unwrap_or_default())
+}
+
+/// What an entry can be filed under.
 pub fn names(store: &Store) -> Result<String> {
     Ok(format!(
-        "Categories: {}.\nA project is something the person works on over time, such as a product, a client or a course, under its everyday name of one to three words. \
-        Decide it for each entry from what that entry is about, not from the entries around it. \
+        "Categories: {}.\n{}\nDecide the project for each entry from what that entry is about, not from the entries around it.",
+        CATEGORIES.join(", "), projects(store)?,
+    ))
+}
+
+/// What a project is, and which names are already in use, so that the same project is not split over several.
+pub fn projects(store: &Store) -> Result<String> {
+    Ok(format!(
+        "A project is something the person works on over time, such as a product, a client or a course, under its everyday name of one to three words. \
         A task, a web address, a user name or a folder name made by a program is not a project. Leave project empty for general work, such as looking after a computer, and when it is not clear.\n\
-        Names already in use: {}. If an entry is about one of these, spell it the same way. Most work has nothing to do with them, so never pick one because it is the closest.",
-        CATEGORIES.join(", "),
+        Names already in use: {}. If something is about one of these, spell it the same way. Most work has nothing to do with them, so never pick one because it is the closest.",
         store.projects()?.join(", "),
     ))
 }

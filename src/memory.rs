@@ -1,7 +1,7 @@
 //! Memory files: plain Markdown that the person and their coding agents can read, in `~/.strata/memories`.
 //!
 //! Every ten minutes of screen activity gets one file. Every six hours are gathered into another.
-use crate::{chatgpt, config, model, store::{Store, now}};
+use crate::{config, model, store::{Store, now}};
 use anyhow::Result;
 use chrono::{DateTime, Local, Utc};
 use serde_json::Value;
@@ -81,7 +81,7 @@ async fn gather(store: &Store) -> Result<()> {
         }
     }
     if !notes.is_empty() {
-        let v = chatgpt::ask(&format!("{PROMPT}\n{}", model::STYLE), &notes, &[]).await?;
+        let v = model::ask(store, PROMPT, &notes, &[]).await?;
         write("6h", from, to, &v, &[], &sources)?;
     }
     store.set_note("memory from", &to.to_string())

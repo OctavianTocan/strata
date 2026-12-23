@@ -2,7 +2,7 @@
 //!
 //! Every five minutes, files and threads that changed are looked through for new messages. Messages without a pause of
 //! 30 minutes between them form a stretch. Luna then splits each stretch into entries, one per goal, newest stretch first.
-use crate::{chatgpt::{self, Trouble}, config::{self, Config}, model, redact::redact, store::{Entry, Place, Store, Stretch, now}};
+use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, store::{Entry, Place, Store, Stretch, now}};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, SecondsFormat};
 use regex::Regex;
@@ -445,11 +445,11 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
 }
 
 async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &Stretch) -> Result<Vec<Entry>> {
-    let rules = format!("{PROMPT}\n{}\n{}", model::STYLE, model::names(store)?);
+    let rules = format!("{PROMPT}\n{}", model::names(store)?);
     let text = if project.is_empty() { text.to_string() } else { format!("Folder of the conversation: {project}\n{text}") };
     let mut ranges = Vec::new();
     for _ in 0..2 {
-        let answer = chatgpt::ask(&rules, &text, &[]).await?;
+        let answer = model::ask(store, &rules, &text, &[]).await?;
         let list = answer["entries"].as_array().ok_or_else(|| Trouble::Answer("no entries".into()))?;
         ranges = list.iter().filter_map(|v| {
             let number = |key: &str| v[key].as_u64().map(|n| (n as usize).clamp(1, all.len()) - 1);
