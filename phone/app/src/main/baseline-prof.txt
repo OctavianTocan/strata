@@ -1,3 +1,0 @@
-# Android compiles this part of the app while it installs an update. Without it, the first hours of every version run slowly.
-HSPLstrata/**->**(**)**
-Lstrata/**;

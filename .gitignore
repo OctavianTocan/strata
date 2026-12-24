@@ -1,7 +1,4 @@
 /target
-phone/.gradle
-phone/.kotlin
-phone/**/build
-phone/local.properties
+phone/target
 *.jks
 .idea

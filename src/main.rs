@@ -1,4 +1,5 @@
 //! Strata turns screen activity and coding conversations into one timeline for your phone.
+mod chat;
 mod chatgpt;
 mod config;
 mod conversations;

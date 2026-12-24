@@ -4,8 +4,10 @@
 #
 #   server/setup <web address of this server> [branch]
 #
-# Needs a Java 21 development kit (on the path or in JAVA_HOME), git and an Android SDK in ~/Android/Sdk with its
-# licences accepted. Ports 443 and 80 (TCP) and 7842 (UDP) must be open.
+# Needs a Java 21 development kit (on the path or in JAVA_HOME), git, jq, Rust 1.100.1 with the target
+# aarch64-linux-android (from rustup), an Android SDK in ~/Android/Sdk with its licences accepted and the
+# NDK 27.1.12297006, and the Kotlin compiler in ~/strata/tools/kotlin.
+# Ports 443 and 80 (TCP) and 7842 (UDP) must be open.
 set -euo pipefail
 address=${1:?"usage: server/setup <web address> [branch]"}
 branch=${2:-main}

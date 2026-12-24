@@ -53,11 +53,29 @@ Answer only with JSON: {\"projects\":[{\"of\":[1,4],\"name\":\"\",\"icon\":\"\",
 /// How a project is described, by both looks.
 fn pictures() -> String {
     format!(
-        "A project has its everyday name of one to three words, written the way the person would say it to a friend: \"Job search\" and not \
-        \"job-search\". \"about\" says in up to fifteen words what belongs there, with other names it goes by. \"icon\" is the word from this list that \
-        shows best what the project is about, for example what its product is for. That something is code, an app or a website says nothing, because most \
-        things are. No two projects have the same icon as long as another one fits: {}.", ICONS.join(", "))
+        "{NAMES} \"icon\" is the word from this list that shows best what the project is about, for example what its product is for. That something \
+        is code, an app or a website says nothing, because most things are. No two projects have the same icon as long as another one fits: {}.",
+        ICONS.join(", "))
 }
+
+/// How a project is called, by every look.
+const NAMES: &str = "\
+A project has its everyday name of one to three words, the way the person would write it on a list of what they are busy with: with a capital letter at \
+the beginning and spaces between the words. It is never the name of a folder, only what that stands for: \"garden-planner-v2\" is \"Garden planner\", \
+\"thesis_final\" is \"Thesis\". A product, a site, a course or a company is written the way it writes itself. \"about\" says in up to twelve plain \
+words what the project is, like the line below the name of an app in a store: \"An app that plans a vegetable garden over the year\", \"The search for \
+a flat closer to work\". It is one thought and never a list, neither of parts nor of what was done, and it leaves out the name of the \
+project and of folders.";
+
+/// Which version of the rules above the names follow. With a higher number every project is looked at once more.
+const RULES: i64 = 1;
+
+const NAME: &str = "\
+You give a person's projects the names and descriptions they would choose themselves.
+{NAMES}
+A name that already is like that stays exactly as it is. Every other one gets better: look at the folders in [ ] and at what is in the project to \
+understand what it is. A project that is also on another computer has the same name there. No two projects have the same name.
+Answer only with JSON: {\"projects\":[{\"number\":1,\"name\":\"\",\"about\":\"\"}]}, with every project of the list in it.";
 
 /// A day is read again at most this often.
 const AGAIN: i64 = 15 * 60;
@@ -79,6 +97,11 @@ pub async fn watch(store: Arc<Store>) -> Result<()> {
 
 /// Takes the next look that is due, if there is one.
 pub async fn look(store: &Store) -> Result<bool> {
+    let known: Vec<Project> = store.projects()?.into_iter().filter(|p| !p.name.is_empty()).collect();
+    if !known.is_empty() && store.looks()?.get(&-1).is_none_or(|l| l.0 < RULES) {
+        name(store, &known).await?;
+        return Ok(true);
+    }
     let far = store.looks()?.get(&0).map_or(0, |l| l.1);
     let asked = store.projects()?.iter().any(|p| p.name.is_empty() && p.at >= far);
     if let Some(day) = next(store)?.filter(|_| !asked) {
@@ -120,6 +143,47 @@ fn next(store: &Store) -> Result<Option<(i64, i64)>> {
     Ok(changed.map(|(day, _)| day).min_by_key(|day| (now() >= day.1, day.0)))
 }
 
+/// Gives projects better names and descriptions, once for every version of the rules. What a person changed about one on the phone stays anyway.
+async fn name(store: &Store, known: &[Project]) -> Result<()> {
+    let (folders, filed, elsewhere) = (store.folders()?, store.filed()?, elsewhere(store)?);
+    let mut named: Vec<Project> = known.iter().map(|p| Project { name: proper(p.name.clone()), ..p.clone() }).collect();
+    for some in known.chunks(40) {
+        let mut text = String::new();
+        for p in &elsewhere {
+            let _ = writeln!(text, "On another computer: {}: {}", p.name, p.about);
+        }
+        text += "Projects:\n";
+        for (i, p) in some.iter().enumerate() {
+            let inside: Vec<&str> = filed.iter().filter(|(project, _)| *project == p.id).map(|(_, name)| name.as_str()).collect();
+            let inside: Vec<&str> = (0..inside.len().min(12)).map(|n| inside[n * inside.len() / inside.len().min(12)]).collect();
+            let _ = writeln!(text, "{}. {}{}: {} Such as {}", i + 1, p.name, listed(&folders, &p.id), p.about, inside.join("; "));
+        }
+        let answer = model::ask(store, &NAME.replace("{NAMES}", NAMES), &text, &[]).await?;
+        for v in answer["projects"].as_array().into_iter().flatten() {
+            let old = v["number"].as_u64().and_then(|n| some.get((n as usize).checked_sub(1)?));
+            let Some(new) = old.and_then(|old| told(v, Some(old.clone()))) else { continue };
+            // Luna only names again what has the name of a folder. The others are known by theirs.
+            let stays = !bare(&old.unwrap().name, folders.get(&new.id)) || named.iter().any(|p| p.id != new.id && same(&p.name, &new.name));
+            if let Some(p) = named.iter_mut().find(|p| p.id == new.id) {
+                *p = if stays { Project { name: p.name.clone(), ..new } } else { new };
+            }
+        }
+    }
+    store.name(&named, RULES)
+}
+
+/// Whether a name is only that of a folder.
+fn bare(name: &str, folders: Option<&Vec<String>>) -> bool {
+    let plain = |name: &str| name.to_lowercase().replace(['-', '_'], " ");
+    !name.chars().any(char::is_uppercase) || folders.is_some_and(|some| some.iter().any(|folder| plain(folder) == plain(name)))
+}
+
+/// The folders of a project as they stand in a question.
+fn listed(folders: &HashMap<String, Vec<String>>, project: &str) -> String {
+    let some = folders.get(project).map(|f| f.iter().take(6).map(String::as_str).collect::<Vec<_>>().join(", "));
+    some.map_or(String::new(), |some| format!(" [{some}]"))
+}
+
 /// Says which projects there are.
 async fn sort(store: &Store) -> Result<()> {
     let known = store.projects()?;
@@ -147,6 +211,7 @@ async fn sort(store: &Store) -> Result<()> {
 
     let mut text = String::new();
     // Of those that share an icon, the one with most in it keeps it. The others get a new one.
+    let folders = store.folders()?;
     let most = |i: usize| (files[i].len(), &known[i].id);
     let keeps = |i: usize| !known[i].icon.is_empty() && !(0..known.len()).any(|k| known[k].icon == known[i].icon && most(k) > most(i));
     for (i, (p, names)) in known.iter().zip(&files).enumerate() {
@@ -157,7 +222,7 @@ async fn sort(store: &Store) -> Result<()> {
         // Forty of them, spread over the whole time.
         let some: Vec<&str> = (0..names.len().min(40)).map(|n| names[n * names.len() / names.len().min(40)].as_str()).collect();
         let icon = if keeps(i) { &p.icon } else { "no icon" };
-        let _ = writeln!(text, "{}. {} ({icon}; {}): {}, such as {}", i + 1, p.name, p.about, names.len(), some.join("; "));
+        let _ = writeln!(text, "{}. {}{} ({icon}; {}): {}, such as {}", i + 1, p.name, listed(&folders, &p.id), p.about, names.len(), some.join("; "));
     }
     for p in elsewhere(store)? {
         let _ = writeln!(text, "On another computer: {} ({}; {})", p.name, p.icon, p.about);
@@ -333,9 +398,10 @@ async fn gather(store: &Store, day: (i64, i64)) -> Result<()> {
 
 /// The day as Luna reads it.
 fn question(store: &Store, from: i64, entries: &[&Entry], known: &[Work], projects: &[Project], elsewhere: &[Project]) -> Result<String> {
-    let mut text = String::from("Projects:\n");
+    let mut text = String::from("Projects, with their folders in [ ]:\n");
+    let folders = store.folders()?;
     for p in projects.iter().chain(elsewhere.iter().filter(|e| projects.iter().all(|p| !same(&p.name, &e.name)))) {
-        let _ = writeln!(text, "{} ({}): {}", p.name, p.icon, p.about);
+        let _ = writeln!(text, "{}{} ({}): {}", p.name, listed(&folders, &p.id), p.icon, p.about);
     }
     text += "Known pieces of work:\n";
     for (i, w) in known.iter().enumerate() {
@@ -367,8 +433,16 @@ fn told(v: &Value, old: Option<Project>) -> Option<Project> {
     let old = old.unwrap_or_else(|| Project { id: random(), at: now(), ..Project::default() });
     let or = |new: String, old: &str| if new.is_empty() { old.to_string() } else { new };
     let icon = Some(model::text(v, "icon")).filter(|i| ICONS.contains(&i.as_str())).unwrap_or_default();
-    let p = Project { name: or(model::text(v, "name"), &old.name), icon: or(icon, &old.icon), about: or(model::text(v, "about"), &old.about), ..old };
+    let p = Project { name: or(proper(model::text(v, "name")), &old.name), icon: or(icon, &old.icon), about: or(model::text(v, "about"), &old.about), ..old };
     (!p.name.is_empty()).then_some(p)
+}
+
+/// A name in small letters only is the name of a folder after all: "garden-planner" is "Garden planner".
+fn proper(name: String) -> String {
+    match name.chars().next() {
+        Some(c) if !name.chars().any(char::is_uppercase) => c.to_uppercase().chain(name[c.len_utf8()..].replace(['-', '_'], " ").chars()).collect(),
+        _ => name,
+    }
 }
 
 fn numbers(v: &Value) -> impl Iterator<Item = usize> {

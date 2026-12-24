@@ -38,12 +38,12 @@ The server runs the relay and builds the phone app. Any Debian or Ubuntu machine
 server/setup <your server>
 ```
 
-It needs a Java 21 development kit, git and an Android SDK in `~/Android/Sdk`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version. Lines that start with `- ` in the messages of commits to `phone` are what the app shows as new.
+It needs git, jq, a Java 21 development kit, an Android SDK in `~/Android/Sdk` with NDK 27.1.12297006, the Kotlin compiler in `~/strata/tools/kotlin`, and Rust 1.100.1 with the target `aarch64-linux-android`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version. Lines that start with `- ` in the messages of commits to `phone` are what the app shows as new.
 
 The word that computers use to reach the relay is in `~/strata/token`. Keep a copy of `~/strata/signing`: phones only accept updates signed with that key.
 
 ## Folders
 
 - `src`: the program for Mac and Linux
-- `phone`: the Android app
+- `phone`: the Android app, built on [Rune](https://github.com/anomalyco/rune)
 - `server`: the relay and the phone app's updates

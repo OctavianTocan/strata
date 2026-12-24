@@ -5,7 +5,7 @@
 use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, store::{Entry, Place, Store, Stretch, now}};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, SecondsFormat};
-use regex::Regex;
+use regex::{Captures, Regex};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::{
@@ -168,7 +168,7 @@ fn look_file(store: &Store, config: &Config, path: &Path, mut place: Place, chan
 }
 
 /// Calls `each` with every whole line after `from`, and where it begins. Returns where the last whole line ends.
-fn lines(path: &Path, from: i64, mut each: impl FnMut(i64, &str) -> Result<bool>) -> Result<i64> {
+pub(crate) fn lines(path: &Path, from: i64, mut each: impl FnMut(i64, &str) -> Result<bool>) -> Result<i64> {
     let mut file = File::open(path)?;
     let mut reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "zst") {
         Box::new(BufReader::with_capacity(1 << 18, zstd::Decoder::new(file)?))
@@ -217,7 +217,7 @@ fn codex_imports() -> HashSet<String> {
 
 // ---- T3 Code ----
 
-fn t3_database() -> Option<Connection> {
+pub(crate) fn t3_database() -> Option<Connection> {
     let path = config::home().join(".t3/userdata/statev2.sqlite");
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     db.busy_timeout(Duration::from_secs(5)).ok()?;
@@ -240,7 +240,7 @@ fn iso(time: i64) -> String {
     DateTime::from_timestamp(time, 0).unwrap_or_default().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn seconds(iso: &str) -> Option<i64> {
+pub(crate) fn seconds(iso: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(iso).ok().map(|t| t.timestamp())
 }
 
@@ -298,12 +298,34 @@ static INSERTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         .collect()
 });
 
-fn clean(text: &str) -> String {
-    let text = INSERTED.iter().fold(text.to_string(), |t, r| r.replace_all(&t, "").into_owned());
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// T3 Code writes what a person quotes or attaches as a link that only it understands.
+static OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[([^\]\n]*)\]\((t3-[a-z]+://[^)\s]*)\)").unwrap());
+static GAPS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\n\s*\n[ \t]*").unwrap());
+
+/// What was really written: without what programs put in, and quotes as Markdown knows them.
+pub(crate) fn written(text: &str) -> String {
+    let text = INSERTED.iter().fold(text.to_string(), |text, tag| tag.replace_all(&text, "").into_owned());
+    let own = OWN.replace_all(&text, |found: &Captures| {
+        let address = url::Url::parse(&found[3]).ok();
+        let part = |name: &str| {
+            let mut parts = address.iter().flat_map(|address| address.query_pairs());
+            parts.find(|(key, _)| key == name).map(|(_, words)| words.trim().to_string()).unwrap_or_default()
+        };
+        match () {
+            // How many pictures there are is said on its own.
+            _ if &found[1] == "!" => String::new(),
+            _ if found[3].starts_with("t3-citation:") => format!("\n\n> {}\n\n{}\n\n", part("text").replace('\n', "\n> "), part("comment")),
+            _ => found[2].to_string(),
+        }
+    });
+    if own == text { own.trim().to_string() } else { GAPS.replace_all(own.trim(), "\n\n").into_owned() }
 }
 
-fn parts(content: &Value) -> String {
+fn clean(text: &str) -> String {
+    written(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn parts(content: &Value) -> String {
     let texts = content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str());
     content.as_str().map(str::to_string).unwrap_or_else(|| texts.collect::<Vec<_>>().join("\n"))
 }
