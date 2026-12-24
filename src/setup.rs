@@ -8,7 +8,9 @@ const ID: &str = "com.octaviantocan.strata";
 
 pub fn open_page(address: &str) {
     let program = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
-    let _ = Command::new(program).arg(address).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let page = Command::new(program).arg(address).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    // The system keeps a program that has ended in its list until somebody asks how it went.
+    std::thread::spawn(|| page.map(|mut page| page.wait()));
 }
 
 /// The running program holds a lock for as long as it lives.
@@ -127,8 +129,7 @@ async fn allow_screen(program: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_program(to: &Path) -> Result<()> {
-    let me = std::env::current_exe()?.canonicalize()?;
+fn copy_program(me: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to.parent().context("no folder")?)?;
     if to.canonicalize().is_ok_and(|t| t == me) {
         return Ok(());
@@ -149,7 +150,7 @@ fn unit() -> PathBuf {
 #[cfg(not(target_os = "macos"))]
 fn install() -> Result<PathBuf> {
     let program = home().join(".local/bin/strata");
-    copy_program(&program)?;
+    copy_program(&std::env::current_exe()?.canonicalize()?, &program)?;
     fs::create_dir_all(unit().parent().context("no folder")?)?;
     fs::write(unit(), "\
 [Unit]
@@ -204,8 +205,9 @@ fn plist(rows: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn install() -> Result<PathBuf> {
+    let me = std::env::current_exe()?.canonicalize()?;
     let program = app().join("Contents/MacOS/strata");
-    copy_program(&program)?;
+    copy_program(&me, &program)?;
     fs::write(app().join("Contents/Info.plist"), plist(&format!("\
 <key>CFBundleIdentifier</key><string>{ID}</string>
 <key>CFBundleName</key><string>Strata</string>
@@ -214,6 +216,9 @@ fn install() -> Result<PathBuf> {
 <key>CFBundleShortVersionString</key><string>{}</string>
 <key>LSUIElement</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>Strata turns what you work on into timeline entries. Pictures are never saved.</string>", env!("CARGO_PKG_VERSION"))))?;
+    if let Ok(me) = me.with_file_name("strata-phone").canonicalize() {
+        install_window(&me)?;
+    }
     sign(&app())?;
     let command = home().join(".local/bin/strata");
     fs::create_dir_all(command.parent().context("no folder")?)?;
@@ -242,6 +247,30 @@ fn install() -> Result<PathBuf> {
         std::thread::sleep(Duration::from_millis(500));
     }
     run("/bin/launchctl", &["bootstrap", &domain()?, &agent]).map(|_| app())
+}
+
+/// The app that shows the timeline. It lies inside the one that records, so there is only one Strata to keep, and macOS still knows that one and what it may do.
+#[cfg(target_os = "macos")]
+pub fn window() -> PathBuf {
+    app().join("Contents/Helpers/Strata.app")
+}
+
+#[cfg(target_os = "macos")]
+fn install_window(program: &Path) -> Result<()> {
+    let inside = window().join("Contents");
+    copy_program(program, &inside.join("MacOS/strata-window"))?;
+    fs::create_dir_all(inside.join("Resources"))?;
+    fs::write(inside.join("Resources/strata.icns"), include_bytes!("../icon/strata.icns"))?;
+    fs::write(inside.join("Info.plist"), plist(&format!("\
+<key>CFBundleIdentifier</key><string>{ID}.window</string>
+<key>CFBundleName</key><string>Strata</string>
+<key>CFBundleExecutable</key><string>strata-window</string>
+<key>CFBundleIconFile</key><string>strata</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>{}</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Strata connects to your other computers directly when they are on the same network.</string>", env!("CARGO_PKG_VERSION"))))?;
+    sign(&window())
 }
 
 /// Signs the app with a certificate made once on this Mac. It lives in its own keychain, which no other program uses.

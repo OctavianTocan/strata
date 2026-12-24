@@ -1,9 +1,14 @@
 //! The icon in the Mac menu bar: shows whether the screen is being recorded, and pauses it.
-use crate::store::Store;
+use crate::{setup, store::Store};
 use block2::RcBlock;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::Bool, sel};
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{Bool, NSObjectProtocol, ProtocolObject},
+    sel,
+};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBezierPath, NSColor, NSImage, NSImageCacheMode, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBezierPath, NSColor, NSImage, NSImageCacheMode, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
 };
 use objc2_foundation::{NSActivityOptions, NSObject, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSTimer, ns_string};
 use std::{cell::Cell, sync::Arc};
@@ -37,6 +42,24 @@ define_class!(
                 eprintln!("menu: {e:#}");
             }
             self.refresh();
+        }
+
+        #[unsafe(method(open:))]
+        fn open(&self, _: &NSMenuItem) {
+            setup::open_page(&setup::window().display().to_string());
+        }
+    }
+
+    // SAFETY: the protocol asks for nothing more.
+    unsafe impl NSObjectProtocol for Menu {}
+
+    // SAFETY: the method takes and returns what the protocol says.
+    unsafe impl NSApplicationDelegate for Menu {
+        /// Strata was opened in the Finder or in Spotlight. It runs already, so what the person wants to see is the timeline.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _: &NSApplication, _: bool) -> bool {
+            setup::open_page(&setup::window().display().to_string());
+            false
         }
     }
 );
@@ -108,6 +131,11 @@ pub fn show(store: Arc<Store>) {
     // SAFETY: `press:` exists on the target set below and takes the menu item.
     let line = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::new(), Some(sel!(press:)), ns_string!("")) };
     let list = NSMenu::new(mtm);
+    // SAFETY: `open:` exists on the target set below and takes the menu item.
+    let open = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), ns_string!("Open Strata"), Some(sel!(open:)), ns_string!("")) };
+    if setup::window().exists() {
+        list.addItem(&open);
+    }
     list.addItem(&line);
     let icon = NSStatusBar::systemStatusBar().statusItemWithLength(-2.0); // as wide as the bar is high
     icon.setMenu(Some(&list));
@@ -116,7 +144,11 @@ pub fn show(store: Arc<Store>) {
     // SAFETY: this is how NSObject is initialized.
     let menu: Retained<Menu> = unsafe { msg_send![super(menu), init] };
     // SAFETY: `menu` lives until the program ends, because `run` does not return.
-    unsafe { menu.ivars().line.setTarget(Some(&menu)) };
+    unsafe {
+        menu.ivars().line.setTarget(Some(&menu));
+        open.setTarget(Some(&menu));
+    }
+    app.setDelegate(Some(ProtocolObject::from_ref(&*menu)));
     menu.refresh();
     let again = RcBlock::new({
         let menu = menu.clone();

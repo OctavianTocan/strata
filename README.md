@@ -24,6 +24,14 @@ cargo build --release
 
 Setup signs you in, asks what to read, starts Strata at login and shows a code for your phone. On a Mac it also opens the page in System Settings where you allow screen recording.
 
+The phone's app also opens as a window on the computer itself. To have it, build it before the setup:
+
+```sh
+cargo build --release --manifest-path phone/Cargo.toml --target-dir target
+```
+
+On a Mac, setup puts it into Strata: open it from the icon in the menu bar, or open Strata like any other app. On Linux, run `target/release/strata-phone`.
+
 `strata status` shows how it is doing. `strata help` lists the other commands.
 
 ## Phone
