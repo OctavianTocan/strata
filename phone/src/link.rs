@@ -53,6 +53,8 @@ pub struct Lines {
     pub connected: HashSet<String>,
     /// Computers whose chats can be opened from here.
     pub chats: HashSet<String>,
+    /// Computers that can list what was asked for in a chat.
+    pub tasks: HashSet<String>,
     /// Computers that no longer know this phone.
     pub refused: HashSet<String>,
 }
@@ -218,7 +220,7 @@ impl Link {
             }
             let lines = said[..end].split(|byte| *byte == b'\n').map(serde_json::from_slice).collect::<Result<Vec<Line>, _>>()?;
             said.drain(..=end);
-            let chats = lines.iter().any(Line::chats);
+            let (chats, tasks) = (lines.iter().any(Line::chats), lines.iter().any(Line::tasks));
             self.store.take(&host.id, &lines)?;
             if !std::mem::replace(&mut heard, true) {
                 self.open().insert(host.id.clone(), line.clone());
@@ -226,6 +228,8 @@ impl Link {
                     lines.connected.insert(host.id.clone());
                     lines.chats.remove(&host.id);
                     lines.chats.extend(chats.then(|| host.id.clone()));
+                    lines.tasks.remove(&host.id);
+                    lines.tasks.extend(tasks.then(|| host.id.clone()));
                     lines.refused.remove(&host.id);
                 });
             }

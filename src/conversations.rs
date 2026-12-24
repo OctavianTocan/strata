@@ -2,7 +2,7 @@
 //!
 //! Every five minutes, files and threads that changed are looked through for new messages. Messages without a pause of
 //! 30 minutes between them form a stretch. Luna then splits each stretch into entries, one per goal, newest stretch first.
-use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, store::{Entry, Place, Store, Stretch, now}};
+use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, store::{Entry, Place, STATES, Store, Stretch, Task, now}};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, SecondsFormat};
 use regex::{Captures, Regex};
@@ -18,6 +18,8 @@ use std::{
 };
 
 const PAUSE: i64 = 30 * 60;
+/// Conversations of the last week get a list of tasks by themselves.
+const LISTED: i64 = 7 * 86400;
 /// About 30,000 tokens. Longer stretches are read in several parts.
 const PART: usize = 120_000;
 
@@ -28,6 +30,15 @@ Return an empty list when there is nothing worth remembering, such as a greeting
 Work through the text from the first line to the last. Every request the person made belongs to an entry, including the first one, and together the entries must cover the whole stretch.
 Messages are numbered. \"from\" is the number of an entry's first message and \"to\" the number of its last one.
 Answer only with JSON: {\"entries\":[{\"from\":1,\"to\":9,\"title\":\"up to 8 words\",\"summary\":\"one to three short sentences\",\"project\":\"\",\"category\":\"\"}]}";
+
+/// Asked together with the entries, so that a list of tasks costs no question of its own.
+const TASKS: &str = "\
+Keep a list of what the person asked the agent for. Each thing asked for is one task: a change, an answer, a check, a file. A message with five wishes gives five tasks.
+Not a task: a greeting, thanks, \"continue\", agreeing to something that is already on the list, or something only the agent thought of.
+Write a task in 3 to 9 words that begin with a verb, in the person's language and plain enough for someone who was not there. Leave out who asked.
+\"state\" is \"done\" when the messages show that it is finished or answered, \"dropped\" when the person took it back or wants something else instead, and otherwise \"open\". When in doubt it is open. A task goes back to open when the person says it is not right yet.
+The list so far comes with its numbers. Answer only with what is new or has changed: {\"n\":4,\"state\":\"done\",\"by\":31} for a task on the list, {\"text\":\"\",\"asked\":12,\"state\":\"open\"} for a new one. \"asked\" is the number of the message that asks for it, \"by\" the number of the message that shows the new state. Add \"text\" to a task on the list only when the person changed what they want. Never add a task twice.
+";
 
 struct Message {
     time: i64,
@@ -48,7 +59,15 @@ pub async fn watch(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
         let next_look = now() + 300;
         while now() < next_look {
             let Some(stretch) = store.next_stretch()? else {
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                // With nothing new to read, the latest conversations get their lists of tasks.
+                let mut changes = store.changes();
+                let Some(conversation) = store.unlisted(now() - LISTED)? else {
+                    let _ = tokio::time::timeout(Duration::from_secs(30), changes.changed()).await;
+                    continue;
+                };
+                let listed = list(&store, &config, &conversation).await;
+                model::report(&store, "tasks", &listed);
+                tokio::time::sleep(Duration::from_secs(if listed.is_ok() { 2 } else { 1800 })).await;
                 continue;
             };
             store.tried(&stretch.key, now())?;
@@ -406,6 +425,110 @@ fn messages(s: &Stretch) -> Result<(String, Vec<Message>)> {
     Ok((project, found))
 }
 
+/// Messages as lines for the model, and how many of them fit into one question.
+fn numbered(all: &[Message]) -> (String, usize) {
+    let mut text = String::new();
+    for (i, m) in all.iter().enumerate() {
+        // What an agent says last, before the person writes again, tells what came of it.
+        let limit = if m.person || all.get(i + 1).is_none_or(|next| next.person) { 1500 } else { 500 };
+        let mut words: String = redact(&m.text).chars().take(limit).collect();
+        if words.len() < m.text.len() && words.chars().count() == limit {
+            words += " ...";
+        }
+        let when = DateTime::from_timestamp(m.time, 0).unwrap_or_default().with_timezone(&Local);
+        let line = format!("#{} [{}] {}: {words}\n", i + 1, when.format("%H:%M"), if m.person { "Person" } else { "Agent" });
+        if text.len() + line.len() > PART && i > 0 {
+            return (text, i);
+        }
+        text += &line;
+    }
+    (text, all.len())
+}
+
+// ---- What the person asked for ----
+
+/// The list so far, for the model.
+fn asked(tasks: &[Task]) -> String {
+    let lines = tasks.iter().skip(tasks.len().saturating_sub(150)).map(|t| format!("{}. [{}] {}\n", t.number(), t.state, t.text));
+    if tasks.is_empty() { "The list so far is empty.\n".into() } else { format!("The list so far:\n{}", lines.collect::<String>()) }
+}
+
+/// The tasks that an answer adds or changes.
+fn told(conversation: &str, tasks: &[Task], answer: &Value, all: &[Message]) -> Vec<Task> {
+    let mut last = tasks.iter().map(Task::number).max().unwrap_or(0);
+    let mut new: Vec<Task> = Vec::new();
+    for v in answer.as_array().into_iter().flatten() {
+        let message = |key: &str| v[key].as_u64().map(|n| (n as usize).clamp(1, all.len()) - 1);
+        let mut words = model::text(v, "text");
+        if words.chars().count() > 120 {
+            words = words.chars().take(117).collect::<String>() + "...";
+        }
+        let state = v["state"].as_str().filter(|s| STATES.contains(s));
+        let by = message("by").map(|i| all[i].time);
+        if let Some(n) = v["n"].as_i64() {
+            let Some(old) = tasks.iter().find(|t| t.number() == n) else { continue };
+            let task = Task {
+                text: if words.is_empty() { old.text.clone() } else { words },
+                state: state.unwrap_or(&old.state).into(),
+                at: by.unwrap_or(all[all.len() - 1].time).max(old.asked),
+                ..old.clone()
+            };
+            if task.text != old.text || task.state != old.state {
+                new.push(task);
+            }
+            continue;
+        }
+        let known = |t: &Task| t.text.to_lowercase() == words.to_lowercase();
+        if words.is_empty() || tasks.iter().any(known) || new.iter().any(known) {
+            continue;
+        }
+        // Only the person asks for something.
+        let Some(from) = message("asked").and_then(|i| (0..=i).rev().find(|i| all[*i].person)).or_else(|| all.iter().position(|m| m.person)) else { continue };
+        let (state, asked) = (state.unwrap_or("open"), all[from].time);
+        last += 1;
+        new.push(Task {
+            id: format!("{conversation}:{last}"), text: words, state: state.into(), asked,
+            at: if state == "open" { asked } else { by.unwrap_or(all[all.len() - 1].time).max(asked) }, ..Task::default()
+        });
+    }
+    new
+}
+
+/// Reads through a conversation from its beginning for what the person asked for in it.
+pub async fn list(store: &Store, config: &Config, conversation: &str) -> Result<()> {
+    let parts = store.stretches(conversation)?;
+    let config = config.clone();
+    let mut all = tokio::task::spawn_blocking(move || {
+        let mut all = Vec::new();
+        for s in parts.iter().filter(|s| allowed(&config, s) && (s.source == "T3 Code" || Path::new(&s.place).exists())) {
+            all.extend(messages(s)?.1);
+        }
+        anyhow::Ok(all)
+    }).await??;
+    // Between two messages of the person only what the agent said last counts here.
+    let keep: Vec<bool> = (0..all.len()).map(|i| all[i].person || all.get(i + 1).is_none_or(|m: &Message| m.person)).collect();
+    let mut keep = keep.into_iter();
+    all.retain(|_| keep.next().unwrap_or(false));
+    let upto = all.last().map_or(0, |m| m.time);
+    let mut tasks = Vec::new();
+    while all.iter().any(|m| m.person) {
+        let (text, used) = numbered(&all);
+        let rules = format!("You read a person's conversation with a coding agent.\n{TASKS}Messages are numbered. Answer only with JSON: {{\"tasks\":[]}}");
+        let answer = model::ask(store, &rules, &format!("{}{text}", asked(&tasks)), &[]).await?;
+        for t in told(conversation, &tasks, &answer["tasks"], &all[..used]) {
+            tasks.retain(|old| old.id != t.id);
+            tasks.push(t);
+        }
+        tasks.sort_by_key(|t| (t.asked, t.number()));
+        all.drain(..used);
+    }
+    store.list(conversation, upto, &tasks)
+}
+
+fn allowed(config: &Config, s: &Stretch) -> bool {
+    config.reads(if s.source == "T3 Code" { "t3" } else if s.source == "Codex" { "codex" } else { "claude" })
+}
+
 // ---- Splitting a stretch into entries ----
 
 async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
@@ -413,7 +536,7 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     if s.source != "T3 Code" && t3_database().map(|db| t3_conversations(&db)).transpose()?.is_some_and(|ids| ids.contains(&s.conversation)) {
         return store.finished(&s.key, i64::MAX, s.tail);
     }
-    if !config.reads(if s.source == "T3 Code" { "t3" } else if s.source == "Codex" { "codex" } else { "claude" }) {
+    if !allowed(config, &s) {
         return store.finished(&s.key, i64::MAX, s.tail);
     }
     let found = {
@@ -423,21 +546,7 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     // The file was moved or deleted. If it was moved, looking for files gives this stretch its new place.
     let Some((project, mut all)) = found else { return store.tried(&s.key, now() + 6 * 3600) };
 
-    let (mut text, mut used) = (String::new(), 0);
-    for (i, m) in all.iter().enumerate() {
-        let limit = if m.person { 1500 } else { 500 };
-        let mut words: String = redact(&m.text).chars().take(limit).collect();
-        if words.len() < m.text.len() && words.chars().count() == limit {
-            words += " ...";
-        }
-        let when = DateTime::from_timestamp(m.time, 0).unwrap_or_default().with_timezone(&Local);
-        let line = format!("#{} [{}] {}: {words}\n", i + 1, when.format("%H:%M"), if m.person { "Person" } else { "Agent" });
-        if text.len() + line.len() > PART && i > 0 {
-            break;
-        }
-        text += &line;
-        used = i + 1;
-    }
+    let (text, used) = numbered(&all);
     let after = all.get(used).map(|m| m.time);
     all.truncate(used);
     let done = if after.is_some() { all.last().map_or(s.last, |m| m.time) } else { s.last };
@@ -445,7 +554,21 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     let old = store.stretch_entries(&s.key, s.tail)?;
     // An agent may work on for hours after the person's last message. That still belongs to the entry before.
     let person = !old.is_empty() || all.iter().any(|m| m.person);
-    let mut entries = if person { split(store, &project, &text, &all, &s).await? } else { Vec::new() };
+    let conversation = format!("{}:{}", s.source, s.conversation);
+    // Old conversations get their list only when someone asks for it. One that goes on has to be read from its beginning first.
+    let mut listed = store.listed(&conversation)?;
+    if !listed && person && s.last > now() - LISTED {
+        let new = s.tail <= s.start && store.stretches(&conversation)?.first().is_none_or(|first| first.key == s.key);
+        if !new {
+            list(store, config, &conversation).await?;
+        }
+        listed = true;
+    }
+    let tasks = if listed { Some(store.tasks(&conversation)?) } else { None };
+    let (mut entries, answer) = if person { split(store, &project, &text, &all, &s, tasks.as_deref()).await? } else { Default::default() };
+    if let Some(tasks) = tasks.filter(|_| person) {
+        store.list(&conversation, done, &told(&conversation, &tasks, &answer, &all))?;
+    }
     if entries.is_empty() {
         return store.finished(&s.key, done, after.unwrap_or(s.tail));
     }
@@ -468,16 +591,24 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     Ok(())
 }
 
-async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &Stretch) -> Result<Vec<Entry>> {
-    let rules = format!("{PROMPT}\n{}", model::names(store)?);
+/// The entries of these messages, and what has changed in the list of tasks if there is one.
+async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &Stretch, tasks: Option<&[Task]>) -> Result<(Vec<Entry>, Value)> {
+    let mut rules = format!("{PROMPT}\n{}", model::names(store)?);
+    if tasks.is_some() {
+        rules += &format!("\nThen the second part of the answer. {TASKS}Put these into the same JSON: {{\"entries\":[],\"tasks\":[]}}");
+    }
     let mut text = if project.is_empty() { text.to_string() } else { format!("Folder of the conversation: {project}\n{text}") };
     let before = store.project_before(&format!("{}:{}", s.source, s.conversation), all[0].time)?;
     if !before.is_empty() {
         text = format!("Project of the conversation until now: {before}\n{text}");
     }
-    let mut ranges = Vec::new();
+    if let Some(tasks) = tasks {
+        text = format!("{}{text}", asked(tasks));
+    }
+    let (mut ranges, mut changed) = (Vec::new(), Value::Null);
     for _ in 0..2 {
         let answer = model::ask(store, &rules, &text, &[]).await?;
+        changed = answer["tasks"].clone();
         let list = answer["entries"].as_array().ok_or_else(|| Trouble::Answer("no entries".into()))?;
         ranges = list.iter().filter_map(|v| {
             let number = |key: &str| v[key].as_u64().map(|n| (n as usize).clamp(1, all.len()) - 1);
@@ -499,11 +630,12 @@ async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &St
         ranges[i].1 = ranges[i].1.max(next.saturating_sub(1));
     }
     let mut taken = HashMap::new();
-    Ok(ranges.into_iter().map(|(from, to, entry)| {
+    let entries = ranges.into_iter().map(|(from, to, entry)| {
         let start = all[from].time;
         let same = taken.entry(start).and_modify(|n| *n += 1).or_insert(0);
         Entry { id: format!("{}:{start}:{same}", s.key), start, end: all[to].time.max(start), ..entry }
-    }).collect())
+    }).collect();
+    Ok((entries, changed))
 }
 
 /// Programs on this computer with conversations to read, for the questions during setup.

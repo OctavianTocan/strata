@@ -9,7 +9,9 @@ use crate::feel::{Feel, MOVE, MOVE_FAST, Press, pane, swap};
 use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Look};
+use crate::record::Record;
 use crate::state::{HOME, State, TIMELINE};
+use crate::tasks;
 
 pub const HEIGHT: f32 = 60.0;
 const RIM: f32 = 6.0;
@@ -30,32 +32,29 @@ const TABS: [Tab; 3] = [
     Tab { key: "tab-projects", name: "Projects", top: "Top", line: &icons::STACKS, full: &icons::STACKS_FILLED },
 ];
 
-pub fn dock(s: &State, look: &Look, room: Room) -> El {
+pub fn dock(s: &State, look: &'static Look, room: Room, record: &Record) -> El {
     row()
         .key("dock")
         .pin(Some(0.0), None, Some(0.0), Some(room.below + 4.0))
         .justify_center()
         .gap(12.0)
-        .child(tabs(s, look))
+        .child(bar(s, look, record))
         .child(search(s, look))
 }
 
+/// The pane of glass. Over a conversation it says how far its tasks got, everywhere else it holds the tabs.
+fn bar(s: &State, look: &'static Look, record: &Record) -> El {
+    let face = match tasks::face(s, look, record) {
+        Some(face) => swap("tasks", 1.0, face),
+        None => swap("tabs", -1.0, tabs(s, look)),
+    };
+    let face = row().key("face").h(HEIGHT).clip_x().motion(MOVE).child(face);
+    row().key("tabs").h(HEIGHT).motion(MOVE).afloat(look).radius(HEIGHT / 2.0).child(pane(look, HEIGHT / 2.0)).child(face)
+}
+
 fn tabs(s: &State, look: &Look) -> El {
-    let mut bar = row()
-        .key("tabs")
-        .role("tablist")
-        .h(HEIGHT)
-        .px(RIM)
-        .items_center()
-        .motion(MOVE)
-        .afloat(look)
-        .radius(HEIGHT / 2.0)
-        .child(pane(look, HEIGHT / 2.0))
-        .children(pill(s, look));
-    for (i, tab) in TABS.iter().enumerate() {
-        bar = bar.child(slot(s, look, i, tab));
-    }
-    bar
+    let slots = TABS.iter().enumerate().map(|(i, tab)| slot(s, look, i, tab));
+    row().role("tablist").h(HEIGHT).px(RIM).items_center().children(pill(s, look)).children(slots)
 }
 
 fn slot(s: &State, look: &Look, i: usize, tab: &'static Tab) -> El {

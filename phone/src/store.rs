@@ -15,7 +15,7 @@ use tokio::sync::watch;
 pub const NOWHERE: &str = "-";
 
 /// Each step brings the file from one version to the next. The last version is the number of steps.
-const STEPS: [&str; 4] = [
+const STEPS: [&str; 5] = [
     "create table host (id text primary key, relay text not null, token text not null, name text not null, have integer not null, seen integer not null, status text not null);
      create table entry (host text not null, id text not null, start integer not null, end integer not null, title text not null, summary text not null, project text not null, category text not null, source text not null, primary key (host, id));
      create index entry_start on entry (start);
@@ -31,6 +31,9 @@ const STEPS: [&str; 4] = [
      create table project (host text not null, id text not null, name text not null, icon text not null, about text not null, at integer not null, primary key (host, id));
      create table place (work text primary key, project text not null, same text not null);
      create table wanted (id text primary key, about text not null);",
+    // An app without this table skipped the tasks, so the computers send everything once more.
+    "create table task (host text not null, id text not null, text text not null, state text not null, asked integer not null, at integer not null, primary key (host, id));
+     update host set have = 0;",
 ];
 
 /// One recording.
@@ -54,6 +57,34 @@ impl Entry {
     /// Two computers can use the same id.
     pub fn key(&self) -> String {
         format!("{}{}", self.host, self.id)
+    }
+}
+
+/// Something that the person asked an agent for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub host: String,
+    pub id: String,
+    pub text: String,
+    /// `open`, `done` or `dropped`.
+    pub state: String,
+    pub asked: i64,
+    /// When the state became what it is.
+    pub at: i64,
+}
+
+impl Task {
+    pub fn done(&self) -> bool {
+        self.state == "done"
+    }
+
+    pub fn open(&self) -> bool {
+        self.state == "open"
+    }
+
+    /// The conversation that it comes from, as [`Entry::chat`] calls it.
+    pub fn chat(&self) -> &str {
+        self.id.rsplit_once(':').map_or("", |(chat, _)| chat)
     }
 }
 
@@ -158,12 +189,18 @@ pub struct Line {
     entry: Option<Row>,
     work: Option<Row>,
     project: Option<Row>,
+    task: Option<Row>,
 }
 
 impl Line {
     /// Whether it says that chats can be opened on this computer.
     pub fn chats(&self) -> bool {
         self.status.as_ref().is_some_and(|status| status["chats"] == true)
+    }
+
+    /// Whether it says that this computer can list what was asked for in a chat.
+    pub fn tasks(&self) -> bool {
+        self.status.as_ref().is_some_and(|status| status["tasks"] == true)
     }
 }
 
@@ -187,12 +224,16 @@ struct Row {
     now: String,
     icon: String,
     about: String,
+    text: String,
+    state: String,
+    asked: i64,
     at: i64,
 }
 
 /// All that the screens are made of.
 pub struct All {
     pub entries: Vec<Entry>,
+    pub tasks: Vec<Task>,
     pub works: Vec<Work>,
     pub told: Vec<Told>,
     pub labels: Vec<Label>,
@@ -338,6 +379,9 @@ impl Store {
                     step: r.get(11)?,
                 })
             })?,
+            tasks: list(&db, "select host, id, text, state, asked, at from task order by asked, rowid", [], |r| {
+                Ok(Task { host: r.get(0)?, id: r.get(1)?, text: r.get(2)?, state: r.get(3)?, asked: r.get(4)?, at: r.get(5)? })
+            })?,
             // Two computers can know the same piece of work.
             works: list(&db, "select host, id, name, now, project, icon from work", [], |r| {
                 Ok(Work { host: r.get(0)?, id: r.get(1)?, name: r.get(2)?, now: r.get(3)?, project: r.get(4)?, icon: r.get(5)? })
@@ -434,7 +478,7 @@ impl Store {
 
     pub fn forget(&self, host: &str) -> Result<()> {
         self.change(|db| {
-            for table in ["entry", "work", "project"] {
+            for table in ["entry", "work", "project", "task"] {
                 db.execute(&format!("delete from {table} where host = ?"), [host])?;
             }
             db.execute("delete from host where id = ?", [host]).map(drop)
@@ -462,7 +506,7 @@ impl Store {
                     let name = status["name"].as_str().unwrap_or_default();
                     db.execute("update host set status = ?1, name = ?2 where id = ?3", params![status.to_string(), name, host])?;
                 }
-                let rows = [("entry", &line.entry), ("work", &line.work), ("project", &line.project)];
+                let rows = [("entry", &line.entry), ("work", &line.work), ("project", &line.project), ("task", &line.task)];
                 let Some((table, row)) = rows.into_iter().find_map(|(table, row)| Some((table, row.as_ref()?))) else { continue };
                 match table {
                     _ if row.gone => db.execute(&format!("delete from {table} where host = ? and id = ?"), [host, &row.id])?,
@@ -473,6 +517,10 @@ impl Store {
                     "project" => {
                         db.execute("insert or replace into project values (?, ?, ?, ?, ?, ?)", params![host, row.id, row.name, row.icon, row.about, row.at])?
                     }
+                    "task" => db.execute(
+                        "insert into task values (?, ?, ?, ?, ?, ?) on conflict (host, id) do update set text = excluded.text, state = excluded.state, asked = excluded.asked, at = excluded.at",
+                        params![host, row.id, plain(&row.text), row.state, row.asked, row.at],
+                    )?,
                     _ => db
                         .prepare_cached(
                             "insert or replace into entry (host, id, start, end, title, summary, project, category, source, ai, work, step)

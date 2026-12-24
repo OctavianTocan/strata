@@ -65,6 +65,30 @@ pub struct Project {
     pub gone: bool,
 }
 
+/// Something the person asked an agent for in a conversation. Phones get these like entries.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Task {
+    pub seq: i64,
+    /// The conversation it was asked for in, and a number of its own there.
+    pub id: String,
+    pub text: String,
+    /// One of `STATES`.
+    pub state: String,
+    /// When the person asked for it, and when that last changed.
+    pub asked: i64,
+    pub at: i64,
+    pub gone: bool,
+}
+
+pub const STATES: [&str; 3] = ["open", "done", "dropped"];
+
+impl Task {
+    pub fn number(&self) -> i64 {
+        self.id.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap_or(0)
+    }
+}
+
 /// A conversation between two pauses of 30 minutes or more.
 #[derive(Clone, Debug)]
 pub struct Stretch {
@@ -114,6 +138,10 @@ create table if not exists work (
 create table if not exists project (
   id text primary key, seq integer not null unique, name text not null, icon text not null, about text not null,
   at integer not null, gone integer not null);
+create table if not exists task (
+  id text primary key, seq integer not null unique, text text not null, state text not null, asked integer not null,
+  at integer not null, gone integer not null);
+create table if not exists listed (conversation text primary key, upto integer not null);
 create table if not exists look (day integer primary key, seq integer not null, at integer not null);
 create table if not exists stretch (
   key text primary key, source text not null, conversation text not null, place text not null,
@@ -147,14 +175,22 @@ fn project(r: &Row) -> rusqlite::Result<Project> {
     })
 }
 
+fn task(r: &Row) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: r.get("id")?, seq: r.get("seq")?, text: r.get("text")?, state: r.get("state")?, asked: r.get("asked")?,
+        at: r.get("at")?, gone: r.get("gone")?,
+    })
+}
+
 fn rows<T>(db: &Connection, sql: &str, p: impl rusqlite::Params, read: impl Fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>> {
     Ok(db.prepare(sql)?.query_map(p, |r| read(r))?.collect::<Result<_, _>>()?)
 }
 
-/// Entries, pieces of work and projects count their changes together.
+/// Entries, pieces of work, projects and tasks count their changes together.
 fn newest(db: &Connection) -> rusqlite::Result<i64> {
-    db.query_row("select max(n) from (select max(seq) n from entry union all select max(seq) from work union all select max(seq) from project)", [],
-        |r| Ok(r.get::<_, Option<i64>>(0)?.unwrap_or(0)))
+    let sql = "select max(n) from (select max(seq) n from entry union all select max(seq) from work
+               union all select max(seq) from project union all select max(seq) from task)";
+    db.query_row(sql, [], |r| Ok(r.get::<_, Option<i64>>(0)?.unwrap_or(0)))
 }
 
 /// Writes projects down, and returns the number of the last change.
@@ -243,9 +279,11 @@ impl Store {
         let entries = rows(&tx, "select * from entry where seq > ?1 order by seq limit 500", [seq], entry)?;
         let works = rows(&tx, "select * from work where seq > ?1 order by seq limit 500", [seq], work)?;
         let projects = rows(&tx, "select * from project where seq > ?1 order by seq limit 500", [seq], project)?;
+        let tasks = rows(&tx, "select * from task where seq > ?1 order by seq limit 500", [seq], task)?;
         let mut all: Vec<_> = entries.iter().map(|e| (e.seq, json!({"entry": e}))).collect();
         all.extend(works.iter().map(|w| (w.seq, json!({"work": w}))));
         all.extend(projects.iter().map(|p| (p.seq, json!({"project": p}))));
+        all.extend(tasks.iter().map(|t| (t.seq, json!({"task": t}))));
         all.sort_by_key(|c| c.0);
         all.truncate(500);
         Ok(all)
@@ -480,6 +518,64 @@ impl Store {
         let db = self.db.lock().unwrap();
         let sql = "select * from stretch where last > done and tried < ?1 and (last < ?2 or start < ?1) order by last desc limit 1";
         Ok(db.query_row(sql, [now() - 600, now() - 1800], stretch).optional()?)
+    }
+
+    /// Everything that is noted of one conversation, oldest first, each part from its first message on.
+    pub fn stretches(&self, conversation: &str) -> Result<Vec<Stretch>> {
+        let sql = "select * from stretch where source || ':' || conversation = ?1 order by start";
+        let found = rows(&self.db.lock().unwrap(), sql, [conversation], stretch)?;
+        Ok(found.into_iter().map(|s| Stretch { tail: s.start, ..s }).collect())
+    }
+
+    /// What the person asked for in a conversation so far, oldest first.
+    pub fn tasks(&self, conversation: &str) -> Result<Vec<Task>> {
+        let sql = "select * from task where gone = 0 and id glob ?1 || ':*' order by asked, id";
+        rows(&self.db.lock().unwrap(), sql, [conversation], task)
+    }
+
+    /// Whether the tasks of a conversation have been read at least once.
+    pub fn listed(&self, conversation: &str) -> Result<bool> {
+        let sql = "select 1 from listed where conversation = ?1 and upto >= 0";
+        Ok(self.db.lock().unwrap().query_row(sql, [conversation], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// Notes that a phone would like to see the tasks of an old conversation.
+    pub fn wish(&self, conversation: &str) -> Result<()> {
+        self.db.lock().unwrap().execute("insert or ignore into listed (conversation, upto) values (?1, -1)", [conversation])?;
+        self.changed.send_modify(|n| *n += 1);
+        Ok(())
+    }
+
+    /// Writes down tasks that are new or have changed, and that a conversation has been read up to a time.
+    pub fn list(&self, conversation: &str, upto: i64, tasks: &[Task]) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let mut seq = newest(&tx)?;
+        for t in tasks {
+            seq += 1;
+            tx.execute(
+                "insert or replace into task (id, seq, text, state, asked, at, gone) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![t.id, seq, t.text, t.state, t.asked, t.at, t.gone],
+            )?;
+        }
+        tx.execute("insert or replace into listed (conversation, upto) values (?1, ?2)", params![conversation, upto])?;
+        tx.commit()?;
+        drop(db);
+        self.changed.send_modify(|n| *n += 1);
+        Ok(())
+    }
+
+    /// The next conversation whose tasks have never been read: one a phone would like to see, or the last one since a time.
+    pub fn unlisted(&self, since: i64) -> Result<Option<String>> {
+        let db = self.db.lock().unwrap();
+        let wish = db.query_row("select conversation from listed where upto < 0 limit 1", [], |r| r.get(0)).optional()?;
+        if wish.is_some() {
+            return Ok(wish);
+        }
+        let sql = "select s.source || ':' || s.conversation from stretch s join entry e on e.gone = 0 and e.id glob s.key || ':*'
+                   where s.last > ?1 and s.done >= s.last and s.source || ':' || s.conversation not in (select conversation from listed)
+                   order by s.last desc limit 1";
+        Ok(db.query_row(sql, [since], |r| r.get(0)).optional()?)
     }
 
     /// Leaves a stretch alone until ten minutes after `time`.

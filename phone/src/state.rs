@@ -78,6 +78,8 @@ pub enum Sheet {
     Said(String),
     /// What was done between two messages of a conversation.
     Steps(String, usize),
+    /// What was asked for in a conversation of a computer.
+    Tasks(String, String),
     /// Getting to know a computer.
     Meet,
     /// What can be changed about a project, or about a computer.
@@ -162,6 +164,8 @@ pub struct State {
     pub menu: bool,
     /// Conversations, the names of their steps and what these gave back, as far as computers have told.
     pub chats: std::collections::HashMap<String, crate::chat::Heard<crate::chat::Chat>>,
+    /// What became of the wishes for lists of tasks, by the computer and the conversation.
+    pub listing: std::collections::HashMap<String, crate::tasks::Listing>,
     pub titles: std::collections::HashMap<String, crate::chat::Step>,
     pub boxes: std::collections::HashMap<String, crate::chat::Heard<Vec<(String, String)>>>,
     pub reader: crate::chat::Reader,

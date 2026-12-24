@@ -418,7 +418,7 @@ fn foot(s: &State, look: &'static Look, room: Room, record: &Arc<Record>) -> El 
     if s.tab == PROJECTS && s.pile.is_empty() && !picking {
         all = all.child(fresh(s, look, room));
     }
-    let part = if picking { tools(s, look, record).key("tools") } else { dock(s, look, room).key("dock") };
+    let part = if picking { tools(s, look, record).key("tools") } else { dock(s, look, room, record).key("dock") };
     all.child(part.transition(Transition::offset(0.0, 2.0 * (dock::HEIGHT + room.below))).transition_motion(MOVE, swift(0.25)))
 }
 

@@ -77,6 +77,11 @@ pub fn next(s: &mut State, tx: &mut Tx) -> bool {
                 s.ask(crate::state::Sheet::Outline(key), "");
             }
         }
+        "tasks" => {
+            if let Some((host, key)) = s.reading() {
+                s.ask(crate::state::Sheet::Tasks(host, key), "");
+            }
+        }
         "look" => {
             let words = TextEdit::new(["the", "a", "chat", "file"][number % 4]);
             let mut find = crate::chat::Find::default();

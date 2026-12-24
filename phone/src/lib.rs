@@ -29,6 +29,7 @@ mod record;
 mod run;
 mod search;
 mod store;
+mod tasks;
 mod timeline;
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 mod window;

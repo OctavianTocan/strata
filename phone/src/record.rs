@@ -2,7 +2,7 @@
 
 use crate::{
     icons,
-    store::{All, Entry, Host, Label, NOWHERE, Place, Told, Wanted, Wish, Work},
+    store::{All, Entry, Host, Label, NOWHERE, Place, Task, Told, Wanted, Wish, Work},
 };
 use chrono::{Local, NaiveDate, TimeZone};
 use std::{
@@ -88,6 +88,10 @@ pub struct Record {
     pub asked: Vec<(Wanted, String)>,
     /// The colours of projects that had none yet. They are to be kept, so that a project never changes its colour by itself.
     pub painted: Vec<Label>,
+    /// What was asked for in each conversation, from the first to the last, by its computer and its name.
+    tasks: HashMap<String, Vec<Arc<Task>>>,
+    /// What of it each step stands for, by the key of the step.
+    ticked: HashMap<String, Vec<Arc<Task>>>,
     within: HashMap<String, Vec<Arc<Piece>>>,
     names: Names,
 }
@@ -283,7 +287,27 @@ impl Record {
                 (wanted, name)
             })
             .collect();
-        Record { hosts, wish, steps, pieces, days, projects: recent, asked, painted, within, names }
+        let (tasks, ticked) = tasks(all.tasks, &steps);
+        Record { hosts, wish, steps, pieces, days, projects: recent, asked, painted, tasks, ticked, within, names }
+    }
+
+    /// What was asked for in a conversation.
+    pub fn tasks(&self, host: &str, chat: &str) -> &[Arc<Task>] {
+        self.tasks.get(&format!("{host}{chat}")).map_or(&[], |tasks| tasks)
+    }
+
+    /// What got done in the time of a step, and what was asked for in it and still waits.
+    pub fn ticked(&self, step: &Entry) -> &[Arc<Task>] {
+        if self.ticked.is_empty() { &[] } else { self.ticked.get(&step.key()).map_or(&[], |tasks| tasks) }
+    }
+
+    /// What still waits to be done for a project, the newest first, each with the step it was asked for in.
+    pub fn waiting(&self, project: &Project) -> Vec<(Arc<Task>, Arc<Entry>)> {
+        let steps = self.of(project).iter().flat_map(|piece| &piece.steps);
+        let open = |step: &Arc<Entry>| self.ticked(step).iter().filter(|task| task.open()).map(|task| (task.clone(), step.clone())).collect::<Vec<_>>();
+        let mut all: Vec<_> = steps.flat_map(open).collect();
+        all.sort_by_key(|(task, _)| Reverse(task.asked));
+        all
     }
 
     /// The pieces of work of a project.
@@ -487,6 +511,25 @@ fn latest(entries: &[Arc<Entry>]) -> i64 {
 }
 
 /// Groups that stay in the order in which they first come up.
+fn tasks(all: Vec<Task>, steps: &[Arc<Entry>]) -> (HashMap<String, Vec<Arc<Task>>>, HashMap<String, Vec<Arc<Task>>>) {
+    let tasks: HashMap<_, _> = grouped(all.into_iter().map(Arc::new), |task| format!("{}{}", task.host, task.chat())).into_iter().collect();
+    let mut ticked: HashMap<String, Vec<Arc<Task>>> = HashMap::new();
+    if tasks.is_empty() {
+        return (tasks, ticked);
+    }
+    let name = |step: &Arc<Entry>| crate::chat::of(step).map_or(String::new(), |chat| format!("{}{chat}", step.host));
+    for (chat, steps) in grouped(steps.iter().cloned(), name) {
+        for task in tasks.get(&chat).into_iter().flatten().filter(|task| task.done() || task.open()) {
+            // Steps go from the newest to the oldest.
+            let time = if task.done() { task.at } else { task.asked };
+            if let Some(step) = steps.iter().find(|step| step.start <= time).or(steps.last()) {
+                ticked.entry(step.key()).or_default().push(task.clone());
+            }
+        }
+    }
+    (tasks, ticked)
+}
+
 fn grouped<T, K: Eq + Hash + Clone>(all: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<(K, Vec<T>)> {
     let mut places: HashMap<K, usize> = HashMap::new();
     let mut groups: Vec<(K, Vec<T>)> = Vec::new();

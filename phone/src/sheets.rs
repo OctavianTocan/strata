@@ -137,6 +137,7 @@ fn inside(s: &State, look: &'static Look, record: &Arc<Record>, sheet: &Sheet) -
             ("Conversation outline".into(), col().w_full().child(words).child(crate::chat::outline(s, look, record, key)))
         }
         Sheet::Said(said) => ("Select text".into(), crate::chat::picking(look, said)),
+        Sheet::Tasks(host, key) => (crate::tasks::told(record.tasks(host, key)), crate::tasks::list(s, look, record, host, key)),
         Sheet::Steps(key, i) => {
             let deep = matches!(s.detail, Some(Detail::Step));
             let (title, body) = if deep { crate::chat::step(s, look, key, *i)? } else { crate::chat::steps(s, look, key, *i)? };

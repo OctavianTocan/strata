@@ -8,7 +8,7 @@
 //! `{"project": {...}}`.
 use crate::{config::{self, Config}, model, store::{Store, now}};
 use anyhow::{Context, Result, bail};
-use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey, endpoint::{Incoming, presets}};
+use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey, endpoint::{Incoming, SendStream, presets}};
 use iroh_relay::{RelayConfig, RelayQuicConfig};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -49,7 +49,7 @@ pub async fn serve(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
     bail!("the phone link stopped")
 }
 
-async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()> {
+async fn answer(incoming: Incoming, store: &Arc<Store>, config: &Config) -> Result<()> {
     let connection = tokio::time::timeout(Duration::from_secs(15), incoming).await??;
     let (mut send, mut recv) = tokio::time::timeout(Duration::from_secs(15), connection.accept_bi()).await??;
     let hello = tokio::time::timeout(Duration::from_secs(15), recv.read_to_end(100_000)).await??;
@@ -102,7 +102,12 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
             asked = connection.accept_bi() => {
                 let (mut send, mut recv) = asked?;
                 let question = tokio::time::timeout(Duration::from_secs(15), recv.read_to_end(1_000_000)).await??;
-                let said = tokio::task::block_in_place(|| crate::chat::answer(store, &serde_json::from_slice(&question)?));
+                let question: Value = serde_json::from_slice(&question)?;
+                if let Some(conversation) = question["list"].as_str() {
+                    tokio::spawn(listed(store.clone(), conversation.to_string(), send));
+                    continue;
+                }
+                let said = tokio::task::block_in_place(|| crate::chat::answer(store, &question));
                 let said = said.unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
                 send.write_all(said.to_string().as_bytes()).await?;
                 send.finish()?;
@@ -118,10 +123,25 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
     }
 }
 
+/// Has the tasks of a conversation read, and says so when the phone has them or it takes too long.
+async fn listed(store: Arc<Store>, conversation: String, mut send: SendStream) -> Result<()> {
+    let mut changes = store.changes();
+    store.wish(&conversation)?;
+    let ready = async {
+        while !store.listed(&conversation)? {
+            changes.changed().await?;
+        }
+        anyhow::Ok(())
+    };
+    let ready = tokio::time::timeout(Duration::from_secs(90), ready).await.is_ok();
+    send.write_all(json!({"listed": ready}).to_string().as_bytes()).await?;
+    Ok(send.finish()?)
+}
+
 /// What the phone shows about this computer besides its entries.
 fn status(store: &Store, config: &Config) -> Result<String> {
     let next: Value = store.note("next")?.and_then(|n| serde_json::from_str(&n).ok()).unwrap_or(json!([]));
-    Ok(json!({"status": {"name": config.name, "next": next, "trouble": store.troubles()?, "words": model::words(store)?, "chats": true}}).to_string())
+    Ok(json!({"status": {"name": config.name, "next": next, "trouble": store.troubles()?, "words": model::words(store)?, "chats": true, "tasks": true}}).to_string())
 }
 
 /// True when this is the code on the screen right now. A code works once, and a wrong guess ends it too.

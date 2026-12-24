@@ -15,7 +15,8 @@ use crate::record::{Move, Piece, Project, Record, begin, day_of, part, spent};
 use crate::shapes::shape;
 use crate::search::{Order, Sieve};
 use crate::state::{HOME, PROJECTS, Page, Sheet, State};
-use crate::store::{Label, Place, Wanted};
+use crate::store::{Entry, Label, Place, Task, Wanted};
+use crate::tasks::tick;
 use crate::timeline::{LINE, at, branch, brief, differs, logos, more, origin, stem, step};
 
 /// Where the words beside the line begin. The mark stands so that the line comes out of its middle.
@@ -236,10 +237,21 @@ pub fn one(s: &State, look: &'static Look, record: &Arc<Record>, project: &Arc<P
             _ => groups.push((name, vec![piece.clone()])),
         }
     }
+    let open = record.waiting(project);
+    if !open.is_empty() {
+        page = page.child(heading(look, "Still open".into(), true).key("open"));
+        let all = format!("open {}", project.key);
+        let shown = if s.open.contains(&all) || open.len() <= OPEN + 1 { open.len() } else { OPEN };
+        page = page.children(open[..shown].iter().map(|(task, step)| waits(look, task, step)));
+        if shown < open.len() {
+            let row = crate::timeline::more(look, format!("more {all}"), format!("{} more", open.len() - shown), move |s| s.turn(&all));
+            page = page.child(row.ml(START - 8.0).child(branch(look, false)));
+        }
+    }
     let count = groups.len();
     for (i, (name, some)) in groups.into_iter().enumerate() {
         let short = format!("short {} {name}", project.key);
-        page = page.child(heading(look, name.clone(), i == 0).key(format!("when {name}")));
+        page = page.child(heading(look, name.clone(), i == 0 && open.is_empty()).key(format!("when {name}")));
         let (long, few) = part(some);
         for (k, piece) in long.iter().enumerate() {
             let last = i + 1 == count && few.is_empty() && k + 1 == long.len();
@@ -308,6 +320,29 @@ fn heading(look: &Look, name: String, first: bool) -> El {
         .child(text(name).font(look::BODY).color(look.soft).role("heading"))
 }
 
+/// How many of the open tasks a project shows at first.
+const OPEN: usize = 4;
+
+/// Something that was asked for and still waits. It leads to the chat it was asked for in.
+fn waits(look: &'static Look, task: &Task, step: &Arc<Entry>) -> El {
+    let step = step.clone();
+    row()
+        .key(format!("open {}", task.id))
+        .role("button")
+        .ml(START - 8.0)
+        .mr(-8.0)
+        .px(8.0)
+        .py(7.0)
+        .gap(10.0)
+        .items_start()
+        .radius(16.0)
+        .press(look.ink.alpha(0.07))
+        .child(tick(look, task, 18.0).mt(2.0))
+        .child(text(task.text.clone()).font(look::BODY_LARGE).color(look.ink).wrap().grow(1.0).flex_basis(0.0))
+        .child(branch(look, false))
+        .on_press(move |s: &mut State, _: &mut Tx| s.read(&step))
+}
+
 /// Something on the line that a tap unfolds in its place.
 fn twig(s: &State, look: &'static Look, id: String, piece: Option<&str>, last: bool, title: El, inside: impl FnOnce() -> El) -> El {
     let open = s.open.contains(&id);
@@ -348,6 +383,7 @@ fn inside(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piec
         all = all.child(text(piece.now.clone()).font(look::BODY).color(look.said()).wrap().pb(4.0));
     }
     if piece.single() {
+        all = all.children(crate::tasks::ticks(look, record, &piece.steps[0]));
         return all.child(origin(s, look, record, &piece.steps[0], false));
     }
     let who = differs(look, piece);

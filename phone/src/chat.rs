@@ -15,6 +15,7 @@ use crate::look::{self, Ai, Look};
 use crate::record::Record;
 use crate::state::{Detail, Page, RISE, Sheet, State};
 use crate::store::Entry;
+use crate::tasks::Listing;
 use crate::written::{Marks, boxed, places, plain, runs, typed, written};
 
 pub const LIST: &str = "chat";
@@ -55,12 +56,15 @@ pub enum Told {
     Chat(String, Heard<Chat>),
     Titles(Vec<Step>),
     Boxes(String, Heard<Vec<(String, String)>>),
+    /// What became of the wish for a list of tasks, by the computer and the conversation.
+    Listed(String, Listing),
 }
 
 enum Ask {
     All,
     Titles(Vec<String>),
     Step(String),
+    Tasks,
 }
 
 /// What is going on on the page of a conversation.
@@ -198,6 +202,7 @@ fn send(host: String, key: String, ask: Ask) {
             Ask::All => json!({ "chat": key }),
             Ask::Titles(ids) => json!({ "chat": key, "steps": ids }),
             Ask::Step(id) => json!({ "chat": key, "step": id }),
+            Ask::Tasks => json!({ "list": key }),
         };
         let said = base.link.ask(&host, &question).await.map_err(|error| {
             log::warn!("asking about a chat: {error:#}");
@@ -207,6 +212,10 @@ fn send(host: String, key: String, ask: Ask) {
             Ask::All => Told::Chat(key, heard(said.and_then(|said| Chat::read(&said)))),
             Ask::Titles(_) => Told::Titles(said.map(|said| titles(&said)).unwrap_or_default()),
             Ask::Step(id) => Told::Boxes(id, heard(said.and_then(|said| boxes(&said)))),
+            Ask::Tasks => {
+                let listed = said.map(|said| serde_json::from_slice::<Value>(&said).is_ok_and(|v| v["listed"] == true));
+                Told::Listed(format!("{host}{key}"), listed.map_or(Listing::Away, |yes| if yes { Listing::Nothing } else { Listing::Later }))
+            }
         });
     });
 }
@@ -236,9 +245,19 @@ impl State {
                 Told::Chat(key, heard) => drop(self.chats.insert(key, heard)),
                 Told::Titles(steps) => self.titles.extend(steps.into_iter().map(|step| (step.id.clone(), step))),
                 Told::Boxes(id, heard) => drop(self.boxes.insert(id, heard)),
+                Told::Listed(chat, listing) => drop(self.listing.insert(chat, listing)),
             }
         }
         new
+    }
+
+    /// Asks a computer to list what was asked for in a conversation. The list itself comes with everything else that is new.
+    pub fn list(&mut self, host: &str, key: &str) {
+        let chat = format!("{host}{key}");
+        if !matches!(self.listing.get(&chat), Some(Listing::Reading | Listing::Nothing)) {
+            self.listing.insert(chat, Listing::Reading);
+            send(host.to_string(), key.to_string(), Ask::Tasks);
+        }
     }
 
     /// The computer and the conversation of the page that is open.

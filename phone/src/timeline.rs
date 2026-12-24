@@ -289,6 +289,7 @@ fn whole(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piece
         head = head.child(text(piece.now.clone()).font(look::BODY).color(look.said()).wrap().pt(8.0));
     }
     if single {
+        head = head.children(crate::tasks::ticks(look, record, &piece.steps[0]).map(|ticks| ticks.pt(10.0)));
         head = head.child(origin(s, look, record, &piece.steps[0], false).pt(8.0));
     } else {
         head = head.pb(4.0).child(stem(look, MIDDLE - 8.0 + 14.0));
@@ -411,7 +412,7 @@ pub fn step(s: &State, look: &'static Look, record: &Arc<Record>, step: &Move, a
         for entry in &step.entries {
             let words = if entry.summary.is_empty() { &entry.title } else { &entry.summary };
             let words = text(words.clone()).font(look::BODY).color(look.said()).wrap();
-            told = told.child(col().w_full().gap(4.0).child(words).child(origin(s, look, record, entry, several)));
+            told = told.child(col().w_full().gap(4.0).child(words).children(crate::tasks::ticks(look, record, entry)).child(origin(s, look, record, entry, several)));
         }
         all = all.child(told);
     }
