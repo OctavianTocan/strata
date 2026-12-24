@@ -122,11 +122,12 @@ pub fn typed(look: &Look, said: &str, marks: &Marks, most: f32) -> (El, f32) {
             wide = wide.max(measure(part, &[], font, Some(most - inset)).0.ceil() + inset + 1.0);
         }
         let line = quote.then(|| el().w(3.0).self_stretch().radius(1.5).fill(look.ink.alpha(0.18)));
-        let parts = parts.into_iter().map(|part| tapped(part, font, color, marks).w_full().wrap());
+        let parts = parts.into_iter().map(|part| tapped(part, font, color, marks).w_full().wrap_anywhere());
         row().w_full().gap(10.0).children(line).child(col().grow(1.0).shrink().min_w(0.0).gap(6.0).children(parts))
     });
     let all: Vec<_> = all.collect();
-    (col().w_full().gap(12.0).children(all), wide)
+    // One long word, like a web address, can measure wider than there's room for.
+    (col().w_full().gap(12.0).children(all), wide.min(most))
 }
 
 /// Quoted lines and the person's own, each run of them together.
@@ -207,7 +208,7 @@ impl Words {
     fn lay(&mut self, marks: &Marks, font: TextStyle, color: Color) -> Option<El> {
         let mut line = std::mem::take(self);
         line.spans.extend(marks.on(&line.text));
-        (!line.text.trim().is_empty()).then(|| linked(rich(line.text, line.spans).font(font).color(color).w_full().wrap(), line.links))
+        (!line.text.trim().is_empty()).then(|| linked(rich(line.text, line.spans).font(font).color(color).w_full().wrap_anywhere(), line.links))
     }
 }
 
@@ -318,7 +319,7 @@ fn table<'a>(look: &'static Look, marks: &Marks, all: &mut dyn Iterator<Item = E
         let font = if n == 0 { look::TITLE_SMALL } else { look::BODY };
         let cells: Vec<El> = line.into_iter().zip(&wide).map(|(mut cell, wide)| {
             cell.spans.extend(marks.on(&cell.text));
-            rich(cell.text, cell.spans).font(font).color(look.ink).w(*wide).px(12.0).py(9.0).wrap()
+            rich(cell.text, cell.spans).font(font).color(look.ink).w(*wide).px(12.0).py(9.0).wrap_anywhere()
         }).collect();
         grid = grid.child(row().children(cells));
     }
