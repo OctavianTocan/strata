@@ -3,9 +3,10 @@
 use std::cell::OnceCell;
 use std::f32::consts::PI;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
-use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, ImpactStrength, Sequence, Tx, col, el, icon, text};
+use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, Icon, ImpactStrength, Sequence, Tx, col, el, icon, text};
 use tokio::sync::oneshot;
 
 use crate::base::{ask, base};
@@ -16,6 +17,60 @@ use crate::link::{self, Invite};
 use crate::look::{self, Look};
 use crate::sheets::{HALF, TOP};
 use crate::state::{Sheet, State};
+use crate::store::Host;
+
+/// How a computer is added: a phone scans the code on its screen, everything else takes the address below the code.
+pub struct How {
+    pub first: &'static str,
+    pub button: &'static str,
+    pub picture: Option<&'static Icon>,
+    again: &'static str,
+    once_more: &'static str,
+    shows: &'static str,
+    /// What a computer calls the place this app runs in.
+    pub place: &'static str,
+}
+
+#[cfg(target_os = "android")]
+pub const HOW: How = How {
+    first: "Run strata pair on your computer, then scan the code it shows.",
+    button: "Scan the code",
+    picture: Some(&icons::QR_CODE_SCANNER),
+    again: "Run strata pair again on the computer and scan the new code.",
+    once_more: "Scan again",
+    shows: "What this computer records will show up on this phone.",
+    place: "phone",
+};
+
+#[cfg(not(target_os = "android"))]
+pub const HOW: How = How {
+    first: "Run strata pair on your computer, then open the address it shows.",
+    button: "Paste the address",
+    picture: None,
+    again: "Run strata pair again on the computer and open the new address.",
+    once_more: "Paste the address",
+    shows: "What this computer records will show up here.",
+    place: "app",
+};
+
+/// Asks for the code of a computer.
+pub fn add(s: &mut State, tx: &mut Tx) {
+    if cfg!(target_os = "android") {
+        return ask("scan");
+    }
+    s.asked = true;
+    tx.request_paste();
+}
+
+/// Takes an address that was pasted while nothing was being written.
+pub fn pasted(s: &mut State, text: &str, _: &mut Tx) {
+    let asked = std::mem::take(&mut s.asked);
+    if !base().met(text.to_string(), false) && asked {
+        let invite = Arc::new(Invite { host: Host::default(), code: String::new() });
+        s.meeting = Some(Meeting { invite, step: Step::Wrong, answer: None });
+        s.ask(Sheet::Meet, "");
+    }
+}
 
 /// A computer whose code is known.
 pub struct Meeting {
@@ -31,6 +86,8 @@ pub enum Step {
     Going,
     /// The code has been used.
     Used,
+    /// What was pasted is something else.
+    Wrong,
     Silent,
 }
 
@@ -78,9 +135,10 @@ impl Meeting {
     pub fn sheet(&self, s: &State, look: &'static Look) -> El {
         let name = &self.invite.host.name;
         let (title, more, button) = match self.step {
-            Step::Offered => (format!("Connect to {name}?"), "What this computer records will show up on this phone.", Some("Connect")),
+            Step::Offered => (format!("Connect to {name}?"), HOW.shows, Some("Connect")),
             Step::Going => (format!("Connecting to {name}"), "Keep Strata open for a moment.", None),
-            Step::Used => (String::from("This code has been used"), "Run strata pair again on the computer and scan the new code.", Some("Scan again")),
+            Step::Used => (String::from("This code has been used"), HOW.again, Some(HOW.once_more)),
+            Step::Wrong => (String::from("That is not a Strata address"), "Run strata pair on the computer and copy the address it shows.", Some(HOW.once_more)),
             Step::Silent => (format!("{name} did not answer"), "Check that it is awake and online, then try again.", Some("Try again")),
         };
         let words = col()
@@ -88,12 +146,12 @@ impl Meeting {
             .gap(10.0)
             .child(text(title.clone()).font(look::HEADLINE).color(look.ink).wrap().align(Align::Center).w_full())
             .child(text(more).font(look::BODY_LARGE).color(look.soft).wrap().align(Align::Center).w_full().min_h(48.0));
-        let again = self.step == Step::Used;
+        let again = matches!(self.step, Step::Used | Step::Wrong);
         let button = button.map(|words| {
             main(s, look, "meet", words, None, true).w_full().on_press(move |s: &mut State, tx: &mut Tx| {
                 if again {
                     s.shut(tx);
-                    ask("scan");
+                    add(s, tx);
                 } else {
                     s.connect();
                 }

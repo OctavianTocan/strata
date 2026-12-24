@@ -14,16 +14,19 @@ mod icons;
 mod link;
 mod look;
 mod meet;
+#[cfg(target_arch = "wasm32")]
+mod page;
 mod projects;
 mod shapes;
 mod sheets;
 mod side;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 mod stage;
 mod state;
 #[cfg(target_os = "android")]
 mod native;
 mod record;
+mod run;
 mod search;
 mod store;
 mod timeline;
@@ -44,9 +47,9 @@ pub fn run() {
             base().watch(waker);
         }),
         poll: Some(|s, _, tx| {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             let shown = stage::next(s, tx);
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_arch = "wasm32"))]
             let shown = false;
             state::poll(s, tx) | shown
         }),
@@ -56,6 +59,8 @@ pub fn run() {
     .on_visibility(|_, on, _| base().link.show(on))
     .on_network_change(|_, _, _| base().link.network())
     .on_open_url(|_, link, _| _ = base().met(link.to_string(), false));
+    #[cfg(target_arch = "wasm32")]
+    let app = app.on_url_change(|_, _, _| page::arrived());
     if base().start.plain { app.run() } else { app.effect_compositor(glass::Glass::default()).run() };
 }
 
@@ -63,8 +68,9 @@ pub fn run() {
 rune::android_main!(run);
 
 /// Shows a record that lies on this computer.
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn start(file: &std::path::Path) -> anyhow::Result<()> {
-    base::begin(base::Start { file: file.into(), name: String::from("Computer"), ..Default::default() })?;
+    base::begin(base::Start { name: String::from("Computer"), ..Default::default() }, |_| store::Store::open(file))?;
     run();
     Ok(())
 }

@@ -5,7 +5,8 @@
 
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use rune::{
     Align, Autocapitalize, Color, El, EnterKeyHint, Haptic, Icon, ImpactStrength, OverscrollBehavior, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
@@ -175,13 +176,13 @@ fn field(s: &State, look: &Look, hint: &str, lines: (usize, usize), now: bool) -
         .on_edit(|s: &mut State| {
             s.typed = Some(Instant::now());
             base().run.spawn(async {
-                tokio::time::sleep(PAUSE).await;
+                n0_future::time::sleep(PAUSE).await;
                 base().wake();
             });
             &mut s.words
         });
     let field = if lines.1 == 1 { field.single_line() } else { field };
-    if now { field.on_mount(|_: &mut State, tx: &mut Tx| tx.focus("field", false)) } else { field }
+    if now { field.on_mount(|_: &mut State, tx: &mut Tx| tx.focus_when_shown("field", false)) } else { field }
 }
 
 /// What the person tells the model that writes the titles.

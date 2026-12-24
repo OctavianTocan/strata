@@ -9,6 +9,7 @@ use crate::feel::{Feel, MOVE_SLOW, Press, about, badge, bar, main, pair, quiet};
 use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Dated, Look, ago, duration, span};
+use crate::meet::{self, HOW};
 use crate::projects::item;
 use crate::record::{Piece, Record, begin, day_of, spent};
 use crate::state::{Page, State};
@@ -28,7 +29,7 @@ pub fn home(s: &State, look: &'static Look, room: Room, record: &Arc<Record>) ->
     let notices = notices(s, record);
     let mut first = notices.is_empty();
     if !first {
-        let mut list = col().px(room.side).pt(16.0).gap(12.0);
+        let mut list = col().key("notices").px(room.side).pt(16.0).gap(12.0);
         for (i, (title, more)) in notices.into_iter().enumerate() {
             list = list.child(notice(look, i, title, more));
         }
@@ -37,7 +38,8 @@ pub fn home(s: &State, look: &'static Look, room: Room, record: &Arc<Record>) ->
     let mut part = |words: &str, content: El| {
         let top = if std::mem::take(&mut first) { 20.0 } else { 28.0 };
         let name = text(words.to_string()).font(look::BODY).color(look.soft).role("heading").pt(top).pb(10.0).px(4.0);
-        col().px(room.side).child(name).child(content)
+        // The notices above come and go: without a name of its own, a part would be taken for its neighbour then.
+        col().key(words.to_string()).px(room.side).child(name).child(content)
     };
     if !next.is_empty() {
         let mut list = col();
@@ -122,7 +124,7 @@ fn notices(s: &State, record: &Record) -> Vec<(String, String)> {
     for host in &record.hosts {
         let name = record.computer(&host.id);
         if s.lines.refused.contains(&host.id) {
-            all.push((format!("{name} no longer knows this phone"), String::from("Add it again to see its new entries.")));
+            all.push((format!("{name} no longer knows this {}", HOW.place), String::from("Add it again to see its new entries.")));
         } else if s.waited && !s.lines.connected.contains(&host.id) && host.seen + 3600 < s.now {
             all.push((format!("{name} is out of reach"), format!("Last connected {}. New entries arrive when it is awake.", ago(host.seen, s.now))));
         } else {
@@ -213,10 +215,10 @@ pub fn invite(s: &State, look: &'static Look, room: Room) -> El {
                 .gap(14.0)
                 .child(text("See what you did today").font(look::DISPLAY).color(look.ink).role("heading").wrap().align(Align::Center))
                 .child(
-                    text("Run strata pair on your computer, then scan the code it shows.").font(look::BODY_LARGE).color(look.soft).wrap().align(Align::Center).max_w(340.0),
+                    text(HOW.first).font(look::BODY_LARGE).color(look.soft).wrap().align(Align::Center).max_w(340.0),
                 ),
         )
-        .child(main(s, look, "scan", "Scan the code", Some(&icons::QR_CODE_SCANNER), true).w_full().on_press(|_: &mut State, _: &mut Tx| crate::base::ask("scan")))
+        .child(main(s, look, "scan", HOW.button, HOW.picture, true).w_full().on_press(meet::add))
 }
 
 fn emblem(s: &State, look: &Look) -> El {

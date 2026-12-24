@@ -146,7 +146,10 @@ pub async fn pair(store: &Store, config: &Config) -> Result<()> {
     let picture = qrcode::QrCode::with_error_correction_level(address.as_str(), qrcode::EcLevel::L).map_err(|e| anyhow::anyhow!("{e}"))?;
     use qrcode::render::unicode::Dense1x2;
     println!("{}", picture.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build());
+    let mut page = url::Url::parse(&config.relay)?.join("/app/")?;
+    page.set_fragment(address.query());
     println!("Open Strata on your phone and scan this code. It works once, for ten minutes.");
+    println!("Or open Strata in a browser with this address: {page}");
     let started = now();
     while now() < started + PAIRING_SECONDS {
         tokio::time::sleep(Duration::from_secs(1)).await;

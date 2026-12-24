@@ -1,12 +1,13 @@
 #!/bin/bash
-# Sets up a server for Strata: the relay that phones and computers meet on, and the updates of the phone app.
+# Sets up a server for Strata: the relay that phones and computers meet on, the updates of the phone app, and the same
+# app for browsers.
 # Run it as a normal user who may use sudo, on Debian or Ubuntu. Running it again updates everything in place.
 #
 #   server/setup <web address of this server> [branch]
 #
-# Needs a Java 21 development kit (on the path or in JAVA_HOME), git, jq, Rust 1.100.1 with the target
-# aarch64-linux-android (from rustup), an Android SDK in ~/Android/Sdk with its licences accepted and the
-# NDK 27.1.12297006, and the Kotlin compiler in ~/strata/tools/kotlin.
+# Needs a Java 21 development kit (on the path or in JAVA_HOME), git, jq, clang, zstd, Rust 1.100.1 with the targets
+# aarch64-linux-android and wasm32-unknown-unknown (from rustup), an Android SDK in ~/Android/Sdk with its licences
+# accepted and the NDK 27.1.12297006, and the Kotlin compiler in ~/strata/tools/kotlin.
 # Ports 443 and 80 (TCP) and 7842 (UDP) must be open.
 set -euo pipefail
 address=${1:?"usage: server/setup <web address> [branch]"}
@@ -47,8 +48,20 @@ cat > "$home/Caddyfile" <<END
   acme_ca https://acme-v02.api.letsencrypt.org/directory
 }
 $address {
+  root * $home/www
+  redir /app /app/
+  handle /app/* {
+    @build {
+      path /app/build/*
+      file
+    }
+    header @build Cache-Control "max-age=31536000, immutable"
+    header ?Cache-Control no-cache
+    file_server {
+      precompressed zstd gzip
+    }
+  }
   handle /updates/* {
-    root * $home/www
     file_server
   }
   handle {
@@ -132,5 +145,5 @@ sudo systemctl enable -q strata-caddy.service strata-relay.service strata-build.
 sudo systemctl restart strata-caddy.service strata-relay.service strata-build.timer
 
 echo "Ready. The relay is https://$address and its word is in $home/token."
-echo "The phone app will be at https://$address/updates/strata.apk after the first build."
+echo "After the first build, the phone app is at https://$address/updates/strata.apk and Strata for browsers at https://$address/app/."
 echo "Keep a copy of $home/signing somewhere safe."

@@ -1,7 +1,8 @@
 //! How things move and how they answer to a finger.
 
 use std::f32::consts::FRAC_PI_2;
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use rune::{GrowthSpec, Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
 
@@ -72,9 +73,9 @@ fn lying(look: &Look) -> [Shadow; 2] {
 /// The glass of a floating part. It lies under its content and takes its size.
 pub fn pane(look: &Look, radius: f32) -> El {
     let pane = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius);
-    // After a start that failed there are no special effects.
+    // Without a graphics card, and after a start that failed, there are no special effects.
     if base().start.plain {
-        return pane.fill(look.panel.alpha(0.94)).border(1.0, look.line);
+        return pane.fill(look.panel).border(1.0, look.line);
     }
     pane
         .effect(GLASS)

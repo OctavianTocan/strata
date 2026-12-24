@@ -1,19 +1,17 @@
 //! What lives as long as the app's process, whether the app is on the screen or only fetches something.
 
 use crate::chat::Told;
-use crate::{link::{Invite, Link}, record::Record, store::Store};
+use crate::{link::{Invite, Link}, record::Record, run::{Run, apart}, store::Store};
 use anyhow::Result;
+use n0_future::time::{Instant, sleep};
 use serde::Deserialize;
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
-};
-use tokio::runtime::{Builder, Runtime};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// What only Android knows when the app starts.
 #[derive(Default, Deserialize)]
 pub struct Start {
-    pub file: PathBuf,
+    #[cfg(target_os = "android")]
+    pub file: std::path::PathBuf,
     /// The phone's name, which the computers show.
     pub name: String,
     /// The last start died, so this one leaves out whatever a phone's graphics could stumble over.
@@ -46,7 +44,7 @@ pub struct News {
 pub struct Base {
     pub store: Arc<Store>,
     pub link: Arc<Link>,
-    pub run: Runtime,
+    pub run: Run,
     pub start: Start,
     record: Mutex<Option<Arc<Record>>>,
     waker: Mutex<Option<rune::Waker>>,
@@ -67,27 +65,30 @@ pub fn ask(what: &'static str) {
 }
 
 /// Everything starts here, once. The screen and the job that fetches things can both be the first one.
-pub fn begin(start: Start) -> Result<()> {
+pub fn begin(start: Start, open: impl FnOnce(&Start) -> Result<Store>) -> Result<()> {
     static FIRST: Mutex<()> = Mutex::new(());
     let _first = FIRST.lock().unwrap_or_else(PoisonError::into_inner);
     if BASE.get().is_some() {
         return Ok(());
     }
-    let store = Arc::new(Store::open(&start.file)?);
+    let store = Arc::new(open(&start)?);
     let link = Link::new(store.clone(), start.name.clone());
-    let run = Builder::new_multi_thread().worker_threads(3).enable_all().build()?;
+    let run = Run::new()?;
     let base = BASE.get_or_init(|| Base { store, link, run, start, record: Mutex::default(), waker: Mutex::default(), code: Mutex::default(), told: Mutex::default() });
     base.run.spawn(base.link.clone().live());
     base.run.spawn(async {
         let (mut changes, mut lines) = (base.store.changes.subscribe(), base.link.lines.subscribe());
         loop {
             changes.borrow_and_update();
-            match tokio::task::spawn_blocking(|| base.read()).await {
+            let begun = Instant::now();
+            match apart(|| base.read()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => log::error!("the record is unreadable: {error:#}"),
                 Err(error) => log::error!("the record broke: {error}"),
             }
             base.wake();
+            // A computer that has much to tell does so in hundreds of pieces. Between two of them the rest of the app comes first.
+            sleep(begun.elapsed() * 4).await;
             loop {
                 tokio::select! {
                     _ = changes.changed() => break,
@@ -164,8 +165,8 @@ impl Base {
 
     /// Changes something the person decided, away from the screen's own thread.
     pub fn act(&'static self, act: impl FnOnce(&Store) -> Result<()> + Send + 'static) {
-        self.run.spawn_blocking(move || {
-            if let Err(error) = act(&self.store) {
+        self.run.spawn(async move {
+            if let Err(error) = apart(move || act(&self.store)).await.flatten() {
                 log::error!("not saved: {error:#}");
             }
         });

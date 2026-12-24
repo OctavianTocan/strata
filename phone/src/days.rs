@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 use rune::{Color, El, Haptic, Icon, ImpactStrength, Live, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSource, Tx, col, el, icon, row, text};

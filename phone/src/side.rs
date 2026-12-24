@@ -3,7 +3,8 @@
 use std::cmp::Reverse;
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use chrono::Utc;
 use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, Icon, ImpactStrength, Phase, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
@@ -301,7 +302,7 @@ fn foot(s: &State, look: &Look) -> El {
                         s.many = 0;
                         s.seek.as_mut()
                     })
-                    .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("side field", false)),
+                    .on_mount(|_: &mut State, tx: &mut Tx| tx.focus_when_shown("side field", false)),
             )
             .child(
                 el().key("side stop")
