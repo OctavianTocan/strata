@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, Icon, ImpactStrength, Phase, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, Icon, ImpactStrength, Phase, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
 
 use crate::feel::{Feel, MOVE, MOVE_FAST, Press, about, pane, quiet, round, swift};
 use crate::find::{Found, Words};
@@ -54,15 +54,20 @@ fn wide(width: f32) -> f32 {
     (width * 0.87).min(360.0)
 }
 
+/// A layer that ends where the sidebar begins, as nothing of it is seen beneath the sidebar.
+fn cover(s: &State) -> El {
+    el().pin(Some(-LOOSE), Some(0.0), Some(0.0), Some(0.0)).live_offset(s.glide.shelf.there.smooth_with(s.side.way()))
+}
+
 /// It is darker around the pages than on them, once they are smaller.
 pub fn behind(s: &State, look: &Look) -> El {
-    layer().key("side behind").fill(look.scrim).live_opacity(s.glide.side.smooth_with(s.side.way())).inert().a11y_hidden()
+    cover(s).key("side behind").transition(Transition::none()).fill(look.scrim).live_opacity(s.glide.side.smooth_with(s.side.way())).inert().a11y_hidden()
 }
 
 /// The shade over the pages, and the sidebar.
 pub fn side(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Record>) -> [El; 2] {
     let wide = wide(room.width);
-    if s.side == Shelf::Open && s.glide.shelf.get()[0] != wide {
+    if s.side == Shelf::Open && s.glide.shelf.there.get()[0] != wide {
         // The window has another width now.
         s.glide.shelf.set([wide, 0.0]);
     }
@@ -70,8 +75,9 @@ pub fn side(s: &State, look: &'static Look, room: Room, typing: f32, record: &Ar
         let part = part.on_drag(|s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)).claims_drag_axis(true);
         if s.side.here() { part } else { part.inert().a11y_hidden() }
     };
-    let shade = layer()
+    let shade = cover(s)
         .key("side shade")
+        .transition(Transition::none())
         .fill(look.scrim)
         .live_opacity(s.glide.side.smooth_with(s.side.way()))
         .role("button")
@@ -100,9 +106,10 @@ pub fn side(s: &State, look: &'static Look, room: Room, typing: f32, record: &Ar
     let clear = look.ground.alpha(0.0);
     let panel = el()
         .key("side")
+        .transition(Transition::none())
         .pin(Some(-wide), Some(0.0), None, Some(0.0))
         .w(wide)
-        .live_offset(s.glide.shelf.smooth_with(s.side.way()))
+        .live_offset(s.glide.shelf.there.smooth_with(s.side.way()))
         .child(el().pin(Some(-BEYOND), Some(0.0), Some(0.0), Some(0.0)).corners([0.0, LOOSE, LOOSE, 0.0]).fill(look.ground))
         .child(
             col().key(key)

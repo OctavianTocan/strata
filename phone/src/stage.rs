@@ -85,6 +85,7 @@ pub fn next(s: &mut State, tx: &mut Tx) -> bool {
         }
         "end" => tx.scroll_to_bottom(crate::chat::LIST),
         "open" => s.turn(&pieces[number].line),
+        "trip" => s.travel(&pieces[number], tx),
         "twig" => {
             // The pieces of work on a project's page.
             if let Some(piece) = record.pieces.iter().filter(|piece| piece.project.as_ref().is_some_and(|of| of.key == project)).nth(number) {

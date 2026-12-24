@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
-use rune::{Haptic, HapticOutcome, Live, TextEdit, Tx, VelocityTracker};
+use rune::{Haptic, HapticOutcome, Live, ScrollGlide, TextEdit, Tx, VelocityTracker};
 
 use crate::base::base;
 use crate::days::Grow;
 use crate::dock::Mark;
-use crate::feel::{REST, Touch};
+use crate::feel::{FADE, REST, Touch};
 use crate::link::Lines;
 use crate::look::look;
 use crate::meet::{Flight, Meeting};
@@ -34,6 +34,28 @@ pub enum Page {
     Computers,
     /// The conversation an entry was made from.
     Chat(String),
+}
+
+/// Where a panel lies over the pages. What it covers isn't painted: a straight cut moves along with the panel, and what is inside the cut moves back by as much.
+pub struct Cut {
+    pub there: Live<[f32; 2]>,
+    pub back: Live<[f32; 2]>,
+}
+
+impl Cut {
+    pub fn new() -> Self {
+        Self { there: Live::new([0.0; 2]), back: Live::new([0.0; 2]) }
+    }
+
+    pub fn set(&self, at: [f32; 2]) {
+        self.there.set(at);
+        self.back.set(at.map(|way| -way));
+    }
+
+    pub fn snap(&self, at: [f32; 2]) {
+        self.there.snap(at);
+        self.back.snap(at.map(|way| -way));
+    }
 }
 
 /// A page on the pile, with its own heading.
@@ -102,6 +124,9 @@ pub struct State {
     pub pile: Vec<Leaf>,
     /// Everything that is unfolded.
     pub open: HashSet<String>,
+    pub trip: Option<Trip>,
+    /// The line that the last trip led to, and its number.
+    pub came: (String, u32),
     /// How the sidebar stands.
     pub side: Shelf,
     /// What is being looked for in it.
@@ -120,6 +145,8 @@ pub struct State {
     pub detail: Option<Detail>,
     /// The sheet has arrived once.
     pub risen: bool,
+    /// Its content is scrolled further than the sheet itself can rise. Only then it is cut round.
+    pub deep: bool,
     /// What is being typed into a sheet, and when that was.
     pub words: TextEdit,
     pub typed: Option<Instant>,
@@ -166,6 +193,16 @@ pub struct State {
     stepped: Option<Instant>,
 }
 
+/// A piece of work on its way from Home to its place on the timeline.
+pub struct Trip {
+    pub line: String,
+    /// When it set out. Until then the timeline gets ready out of sight.
+    pub since: Option<Instant>,
+}
+
+/// How long the pages lie over each other for it.
+const TRIP: Duration = Duration::from_secs(1);
+
 /// What follows the finger in every frame, without the page being built anew.
 pub struct Glide {
     /// The page in front, with the way to the next one.
@@ -176,7 +213,12 @@ pub struct Glide {
     pub back: Live<f32>,
     /// How much of the sidebar shows, from 0 to 1, and how far that is.
     pub side: Live<f32>,
-    pub shelf: Live<[f32; 2]>,
+    pub shelf: Cut,
+    /// The same for a sheet, which comes from below.
+    pub over: Cut,
+    /// Home while a piece of work travels to the timeline: how far it is held back, and how much of both pages shows.
+    pub held: Live<[f32; 2]>,
+    pub seen: [Live<f32>; 2],
     pub days: Grow,
     pub heads: [Head; 3],
     pub tabs: [Tab; 3],
@@ -208,7 +250,7 @@ impl Tab {
 
 impl Default for Glide {
     fn default() -> Self {
-        let glide = Self { at: Live::new(0.0), up: Live::new(0.0), back: Live::new(1.0), side: Live::new(0.0), shelf: Live::new([0.0, 0.0]), days: Default::default(), heads: Default::default(), tabs: Default::default(), mark: Default::default() };
+        let glide = Self { at: Live::new(0.0), up: Live::new(0.0), back: Live::new(1.0), side: Live::new(0.0), shelf: Cut::new(), over: Cut::new(), held: Live::new([0.0, 0.0]), seen: [Live::new(1.0), Live::new(1.0)], days: Default::default(), heads: Default::default(), tabs: Default::default(), mark: Default::default() };
         glide.across(0.0);
         glide
     }
@@ -271,6 +313,8 @@ impl Glide {
 /// The scrolling list of a page.
 pub const LISTS: [&str; 3] = ["home", "timeline", "projects"];
 pub const PAGER: &str = "pager";
+/// What moves the pages over each other while a piece of work travels: a small list that nobody sees, for its frames.
+pub const WAY: &str = "way";
 const NAMED: Duration = Duration::from_millis(1500);
 const STEP: Duration = Duration::from_millis(650);
 const UNDO: Duration = Duration::from_secs(6);
@@ -297,7 +341,13 @@ impl State {
     }
 
     /// The pages moved to the side, by a finger or on their own.
-    pub fn moved(&mut self, at: f32, tx: &mut Tx) {
+    pub fn moved(&mut self, at: f32, finger: bool, tx: &mut Tx) {
+        if self.under_way() {
+            if !finger {
+                return tx.live_only();
+            }
+            self.trip = None;
+        }
         self.glide.across(at);
         let near = (at.round().max(0.0) as usize).min(PROJECTS);
         if self.bound.is_some_and(|bound| (bound as f32 - at).abs() < 0.01) {
@@ -323,6 +373,7 @@ impl State {
 
     /// Goes to one of the three pages, or to the top of the one that is already there.
     pub fn go(&mut self, page: usize, tx: &mut Tx) {
+        self.trip = None;
         self.look_for(false);
         if self.tab == page && self.pile.is_empty() {
             tx.scroll_to_with(LISTS[page], 0.0, 0.0, REST);
@@ -338,8 +389,65 @@ impl State {
         }
     }
 
-    /// Goes to a piece of work on the timeline and unfolds it there.
-    pub fn visit(&mut self, piece: &Piece, tx: &mut Tx) {
+    /// Whether the two pages lie over each other.
+    pub fn under_way(&self) -> bool {
+        self.trip.as_ref().is_some_and(|trip| trip.since.is_some())
+    }
+
+    /// Lets a piece of work fly from Home to its place on the timeline. First the timeline goes there and unfolds it, out of sight.
+    pub fn travel(&mut self, piece: &Piece, tx: &mut Tx) {
+        if self.trip.is_some() {
+            return;
+        }
+        self.look_for(false);
+        self.picked.clear();
+        self.reveal(piece);
+        tx.instant();
+        self.land(piece, tx);
+        tx.scroll_to_instant(WAY, 0.0, 0.0);
+        self.trip = Some(Trip { line: piece.line.clone(), since: None });
+        tx.wake_after(Duration::from_millis(20));
+    }
+
+    /// Lets the piece of work set out once the timeline is ready, and ends its trip.
+    fn travels(&mut self, tx: &mut Tx) -> bool {
+        let Some(trip) = &mut self.trip else { return false };
+        match trip.since {
+            None => {
+                trip.since = Some(Instant::now());
+                self.came = (trip.line.clone(), self.came.1 + 1);
+                self.tab = TIMELINE;
+                self.name(tx);
+                self.along(0.0);
+                let width = self.width.get();
+                self.glide.held.snap([width, 0.0]);
+                tx.scroll_to_instant(PAGER, width, 0.0);
+                tx.scroll_to_glide(WAY, 1000.0, 0.0, ScrollGlide::new().spring(FADE).pre_jump(false));
+                tx.wake_after(TRIP);
+                true
+            }
+            Some(since) if since + TRIP <= Instant::now() => {
+                self.trip = None;
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    /// How far the trip has come, from 0 to 1. Headings and bar move as if a finger had moved the pages.
+    pub fn along(&mut self, x: f32) {
+        if self.under_way() {
+            self.glide.across(x);
+            self.glide.seen[HOME].set(1.0 - x);
+            self.glide.seen[TIMELINE].set(x);
+            if x > 0.999 {
+                self.glide.held.snap([0.0, 0.0]);
+            }
+        }
+    }
+
+    /// Unfolds a piece of work on the timeline, and drops the filter if it hides the piece.
+    fn reveal(&mut self, piece: &Piece) {
         // What is still going on is unfolded by itself: its mark says that it was closed.
         if !self.open.remove(&format!("-{}", piece.line)) {
             self.open.insert(piece.line.clone());
@@ -347,8 +455,22 @@ impl State {
         if !self.sieves[TIMELINE].has(look(false), piece) {
             self.sieves[TIMELINE] = Sieve::default();
         }
+    }
+
+    /// Goes to a piece of work on the timeline and unfolds it there.
+    pub fn visit(&mut self, piece: &Piece, tx: &mut Tx) {
+        self.reveal(piece);
         if self.tab == TIMELINE && self.pile.is_empty() { self.look_for(false) } else { self.go(TIMELINE, tx) }
-        tx.scroll_into_view_in(LISTS[TIMELINE], format!("day {}", day_of(piece.start)));
+        self.land(piece, tx);
+    }
+
+    /// Puts a piece of work at the top of the timeline.
+    fn land(&self, piece: &Piece, tx: &mut Tx) {
+        let first = self.record.as_ref().is_some_and(|record| {
+            let days = self.sieves[TIMELINE].days(look(false), record);
+            days.iter().any(|day| day.pieces.first().is_some_and(|first| first.line == piece.line))
+        });
+        tx.scroll_key_to(format!("day {}/{}", day_of(piece.start), piece.line), if first { 4.0 } else { 12.0 });
     }
 
     /// Lays a page over the others.
@@ -376,6 +498,7 @@ impl State {
         self.detail = None;
         self.risen = false;
         self.glide.up.set(0.0);
+        self.glide.over.snap([0.0; 2]);
         self.words = TextEdit::new(words);
         self.typed = None;
     }
@@ -452,7 +575,7 @@ impl State {
 /// Takes what changed since the last time. True when the screen has to be drawn anew.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let base = base();
-    let mut new = s.touch.settle() | s.left() | s.folded() | s.heard(tx) | s.landed(tx);
+    let mut new = s.touch.settle() | s.travels(tx) | s.left() | s.folded() | s.heard(tx) | s.landed(tx);
     s.listen(tx);
     s.restart(tx);
     new |= s.told();

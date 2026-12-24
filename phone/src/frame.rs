@@ -3,12 +3,12 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-use rune::{Anim, BackGestureEvent, Cx, Drag, El, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSpec, SwipeEdge, Transition, Tx, col, el, icon, row, text, text::measure};
+use rune::{Anim, AnimExt, BackGestureEvent, Cx, Drag, El, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSource, ScrollSpec, SwipeEdge, Transition, Tx, col, el, icon, row, text, text::measure};
 
 use crate::computers::computers;
 use crate::days::{days, name};
 use crate::dock::{self, dock};
-use crate::feel::{MOVE, MOVE_FAST, Press, REST, round, swift};
+use crate::feel::{Feel, Press, MOVE, MOVE_FAST, REST, round, swift};
 use crate::home::{home, invite};
 use crate::icons;
 use crate::look::{self, Dated, Look, look, duration};
@@ -17,7 +17,7 @@ use crate::record::{Record, day_of};
 use crate::search::{menu, search, tune};
 use crate::sheets;
 use crate::side::{Shelf, behind, side};
-use crate::state::{HOME, Head, LISTS, Leaf, PAGER, PROJECTS, Page, RISE, SMALL, Sheet, State, TIMELINE};
+use crate::state::{Cut, HOME, Head, LISTS, Leaf, PAGER, PROJECTS, Page, RISE, SMALL, Sheet, State, TIMELINE, WAY};
 use crate::timeline::timeline;
 
 /// The place there is: the window, the system's bars, and the margin of a page.
@@ -28,13 +28,15 @@ pub struct Room {
     pub top: f32,
     pub below: f32,
     pub side: f32,
+    /// A sheet or the sidebar moves the pages as a whole. Until it has gone their lists are pictures.
+    pub held: bool,
 }
 
 impl Room {
     fn of(cx: &Cx<State>) -> Self {
         let (width, height) = cx.window_size();
         let [top, _, below, _] = cx.safe_area();
-        Self { width, height, top, below, side: ((width - 640.0) / 2.0).max(16.0) }
+        Self { width, height, top, below, side: ((width - 640.0) / 2.0).max(16.0), held: false }
     }
 
     /// What a list leaves free at its end, so that nothing stays under the bar.
@@ -59,31 +61,55 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let Some(record) = &s.record else { return ground };
     // Before the first computer there is only the way to get to know one.
     let empty = record.hosts.is_empty();
+    let sheet = sheets::sheet(s, look, room, cx.keyboard_inset(), record);
+    let apart = sheet.is_some() || s.side != Shelf::Away;
+    let room = Room { held: apart, ..room };
     let mut pages = layer().key("pages").live_scale(s.glide.back.smooth_with(s.side.way()));
     if empty {
         pages = pages.child(invite(s, look, room));
     } else {
-        pages = pages.child(still(tabs(s, look, room, cx.keyboard_inset(), record), s.days.here()));
+        let tabs = still(tabs(s, look, room, cx.keyboard_inset(), record), s.days.here());
+        let mut all = layer().key("all").child(beneath(s, layer().key("tabs"), 0).child(tabs).children((!s.pile.is_empty()).then(|| shade(look, "shade".into()))));
         for (i, leaf) in s.pile.iter().enumerate() {
-            pages = pages.child(shade(look, format!("shade {i}"))).children(leafed(s, look, room, record, i, leaf).into_iter().flatten());
+            all = all.children(leafed(s, look, room, record, i, leaf).into_iter().flatten());
         }
-        pages = pages.child(still(foot(s, look, room, record), s.days.here())).children(days(s, look, room, record));
+        pages = pages.child(all).child(still(foot(s, look, room, record), s.days.here())).children(days(s, look, room, record));
     }
-    let sheet = sheets::sheet(s, look, room, cx.keyboard_inset(), record);
-    let apart = sheet.is_some() || s.side != Shelf::Away;
     if apart {
         // The pages step back.
-        pages = pages.fill(look.ground).clip_rounded(LOOSE);
+        pages = pages.fill(look.ground).clip_corners([0.0; 4]).children(corners(s, look));
     }
     if sheet.is_some() || s.side.here() {
         // Nothing on them can be reached.
         pages = pages.inert().a11y_hidden();
     }
     let home = !empty && s.tab == HOME && s.pile.is_empty() && s.search.is_none() && sheet.is_none() && s.side != Shelf::Open;
+    let low = sheet.is_some() && sheets::low(room, cx.keyboard_inset());
+    let pages = cut(pages, "cut sheet", &s.glide.over, 0.0, None, low);
+    let pages = cut(pages, "cut side", &s.glide.shelf, LOOSE, Some(s.side.way()), apart);
     let ground = ground.children(apart.then(|| behind(s, look))).child(pages).children(side(s, look, room, cx.keyboard_inset(), record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
     let ground = if home { ground.on_edge_drag(SwipeEdge::Left, room.width, |s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)) } else { ground };
     // Android asks only while something here answers. Otherwise Back leaves the app.
     if s.closes() { ground.on_back_gesture(back) } else { ground }
+}
+
+/// The round corners of the pages while they are smaller. Like a list's [`rim`] they lie over them, in the color of what is around the pages.
+fn corners(s: &State, look: &Look) -> [El; 4] {
+    [("a", false, false), ("b", true, false), ("c", false, true), ("d", true, true)].map(|(key, right, low)| {
+        let ring = |color| {
+            let at = |far: bool| if far { -2.0 * LOOSE } else { -LOOSE };
+            el().absolute(at(right), at(low)).size(4.0 * LOOSE, 4.0 * LOOSE).radius(2.0 * LOOSE).border(LOOSE, color)
+        };
+        let edge = |here: bool| here.then_some(0.0);
+        el().key(key)
+            .pin(edge(!right), edge(!low), edge(right), edge(low))
+            .size(LOOSE, LOOSE)
+            .clip_corners([0.0; 4])
+            .inert()
+            .a11y_hidden()
+            .child(ring(look.ground))
+            .child(ring(look.scrim).live_opacity(s.glide.side.smooth_with(s.side.way())))
+    })
 }
 
 /// Back, for everything that isn't a page: those follow the finger themselves.
@@ -96,6 +122,23 @@ fn back(s: &mut State, event: BackGestureEvent, tx: &mut Tx) -> bool {
         _ => {}
     }
     true
+}
+
+/// What lies beneath page `i` isn't painted once that page has arrived. It is back at once when the page leaves, or when a finger pulls it.
+fn beneath(s: &State, part: El, i: usize) -> El {
+    let covered = s.pile.get(i).is_some_and(|leaf| !leaf.held);
+    part.opacity(if covered { 0.0 } else { 1.0 }).opacity_motion(if covered { Anim::INSTANT.delay(0.6) } else { Anim::INSTANT })
+}
+
+/// `part`, cut where a panel lies over it, `far` points beyond the panel's edge as its corners are round.
+fn cut(part: El, key: &'static str, cut: &Cut, far: f32, way: Option<Anim>, on: bool) -> El {
+    let outer = el().key(key).pin(Some(-far), Some(0.0), Some(0.0), Some(0.0));
+    let outer = if on { outer.clip_corners([0.0; 4]) } else { outer };
+    let inner = el().key("in").pin(Some(far), Some(0.0), Some(0.0), Some(0.0)).child(part);
+    match way {
+        Some(way) => outer.live_offset(cut.there.smooth_with(way)).child(inner.live_offset(cut.back.smooth_with(way))),
+        None => outer.live_offset(&cut.there).child(inner.live_offset(&cut.back)),
+    }
 }
 
 /// Everything that covers a page darkens it.
@@ -120,13 +163,14 @@ fn under(page: El, room: Room, covered: bool) -> El {
 
 fn tabs(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Record>) -> El {
     let width = room.width;
+    let trip = s.under_way();
     let mut pager = row()
         .key(PAGER)
         .w_full()
         .h_full()
         .scroll_x()
         .scroll_snap_type(ScrollSnapType::Mandatory(ScrollSnapAxis::X))
-        .on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.moved(at.offset[0] / width, tx));
+        .on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.moved(at.offset[0] / width, at.source == ScrollSource::Direct, tx));
     for page in [HOME, TIMELINE, PROJECTS] {
         let content = match page {
             HOME => home(s, look, room, record),
@@ -134,21 +178,40 @@ fn tabs(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Re
             _ => projects(s, look, room, record),
         };
         let list = column(room, RISE, content).key(LISTS[page]).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.scrolled(page, at.offset[1], tx));
-        pager = pager.child(
-            el().w(room.width)
-                .h(room.height)
-                .scroll_snap_align(ScrollSnapAlign::Start)
-                .scroll_snap_stop(ScrollSnapStop::Always)
-                .children(white(look, room, &s.glide.heads[page], 0.0))
-                .child(list)
-                .children(rim(look, room)),
-        );
+        let mut leaf = el()
+            .w(room.width)
+            .h(room.height)
+            .scroll_snap_align(ScrollSnapAlign::Start)
+            .scroll_snap_stop(ScrollSnapStop::Always)
+            .children(white(look, room, &s.glide.heads[page], 0.0))
+            .child(list)
+            .children(rim(look, room));
+        if trip && page != PROJECTS {
+            leaf = leaf.live_opacity(&s.glide.seen[page]);
+        }
+        if trip && page == HOME {
+            leaf = leaf.live_offset(&s.glide.held);
+        }
+        pager = pager.child(leaf);
     }
     let seeking = s.search.is_some();
     let (words, picture) = if seeking { ("Back", &icons::ARROW_BACK) } else { ("Menu", &icons::MENU) };
     let way = round(s, look, "menu", words, picture, false);
     let page = layer()
         .key("tabs")
+        .child(
+            el().key(WAY)
+                .absolute(0.0, 0.0)
+                .size(1.0, 1.0)
+                .scroll_x()
+                .inert()
+                .a11y_hidden()
+                .child(el().size(1001.0, 1.0))
+                .on_scroll_offset_state(|s: &mut State, at: ScrollPos, tx: &mut Tx| {
+                    s.along(at.offset[0] / 1000.0);
+                    tx.live_only();
+                }),
+        )
         .child(still(pager.absolute(0.0, 0.0), seeking))
         .child(still(heads(s, look, room, record), seeking))
         .children(search(s, look, room, typing, record))
@@ -165,6 +228,7 @@ pub fn column(room: Room, far: f32, content: El) -> El {
         .pin(Some(0.0), Some(top), Some(0.0), Some(0.0))
         .scroll(ScrollSpec::default())
         .clip_corners([0.0; 4])
+        .kept(room.held)
         .child(el().h(far))
         .child(col().w_full().min_h(room.height - top).pb(room.foot()).child(content))
 }
@@ -268,7 +332,7 @@ fn leafed(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: u
             .transition(Transition::offset(width, 0.0).fade_last(0.01))
             .transition_motion(REST, REST)
             .live_offset(leaf.pull.smooth(REST))
-            .child(under(page, room, !last))
+            .child(beneath(s, layer().key("in"), i + 1).child(under(page, room, !last)).children((!last).then(|| shade(look, "shade".into()))))
             .on_back_gesture(move |s: &mut State, event: BackGestureEvent, tx: &mut Tx| {
                 let Some(leaf) = s.pile.last_mut().filter(|_| last) else { return false };
                 match event {

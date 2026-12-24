@@ -31,6 +31,8 @@ pub const FADE_FAST: Spring = Spring::from_omega_zeta(61.644, 1.0);
 pub const REST: Spring = Spring::from_omega_zeta(19.494, 1.0);
 
 pub trait Feel {
+    /// One picture for as long as nothing in it changes, so that it can be moved without being drawn anew.
+    fn kept(self, yes: bool) -> Self;
     /// The quiet tint over the whole shape while a finger is on it. It is always seen in full, also after a quick
     /// tap, and the higher the shape, the lighter it is.
     fn ink(self, color: Color, height: f32) -> Self;
@@ -41,6 +43,10 @@ pub trait Feel {
 }
 
 impl Feel for El {
+    fn kept(self, yes: bool) -> Self {
+        if yes { self.cache() } else { self }
+    }
+
     fn ink(self, color: Color, height: f32) -> Self {
         self.press(color.alpha(0.1 * (64.0 / height).sqrt().min(1.0))).press_motion(swift(0.08), swift(0.25))
     }

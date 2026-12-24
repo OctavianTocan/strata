@@ -58,12 +58,18 @@ pub fn home(s: &State, look: &'static Look, room: Room, record: &Arc<Record>) ->
             ]);
             let aim = piece.clone();
             let title = text(piece.name.clone()).font(look::TITLE).color(look.ink).wrap();
-            list = list.child(
-                bar(s, look, format!("recent {}", piece.id), (i, count))
-                    .child(badge(kind.tint, icon(kind.icon, 20.0).color(kind.tint.on)))
-                    .child(pair(title, Some(quiet(more, look).wrap())))
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.visit(&aim, tx)),
-            );
+            // While the piece is on its way to the timeline, its place here stays empty.
+            let trip = s.trip.as_ref().filter(|trip| trip.line == piece.line).map(|trip| trip.since.is_some());
+            let key = format!("recent {}{}", piece.id, if trip == Some(true) { " gone" } else { "" });
+            let row = bar(s, look, key, (i, count))
+                .child(badge(kind.tint, icon(kind.icon, 20.0).color(kind.tint.on)))
+                .child(pair(title, Some(quiet(more, look).wrap())))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.visit(&aim, tx));
+            list = list.child(match trip {
+                None => row,
+                Some(false) => row.matched("trip"),
+                Some(true) => row.opacity(0.0).inert(),
+            });
         }
         page = page.child(part("Recent", list));
     }

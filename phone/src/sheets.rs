@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rune::{
     Align, Autocapitalize, Color, El, EnterKeyHint, Haptic, Icon, ImpactStrength, OverscrollBehavior, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapType, ScrollSource, ScrollSpec, TextEdit, Tx, col, el, icon, row, text, text_input,
+    ScrollSnapType, ScrollSource, ScrollSpec, TextEdit, Transition, Tx, col, el, icon, row, text, text_input,
 };
 
 use crate::base::base;
@@ -33,6 +33,11 @@ pub const TOP: f32 = 14.0;
 const PAUSE: Duration = Duration::from_millis(1500);
 const COLORS: [&str; 10] = ["Peach", "Green", "Purple", "Yellow", "Teal", "Blue", "Red", "Olive", "Pink", "Grey"];
 
+/// Nothing is seen beside or below a sheet that is as wide as the window, so what it covers needs no painting.
+pub fn low(room: Room, typing: f32) -> bool {
+    typing == 0.0 && room.width <= 640.0
+}
+
 /// The open sheet, and the shade it puts over the page.
 pub fn sheet(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Record>) -> Option<El> {
     let (title, body) = inside(s, look, record, s.sheet.as_ref()?)?;
@@ -53,7 +58,7 @@ pub fn sheet(s: &State, look: &'static Look, room: Room, typing: f32, record: &A
         .child(stop("sheet away", 0.0))
         .child(stop("sheet half", rest));
     let panel = col()
-        .key("sheet full")
+        .key("sheet full").kept(true)
         .w_full()
         .min_h(if full { tall } else { 0.0 })
         .fill(look.panel)
@@ -80,9 +85,10 @@ pub fn sheet(s: &State, look: &'static Look, room: Room, typing: f32, record: &A
         .on_scroll_offset_state(move |s: &mut State, at, tx| s.slid(at, rest, tx))
         .child(clear)
         .child(panel);
-    let shade = layer("sheet shade").fill(look.scrim).live_opacity(&s.glide.up).a11y_hidden().on_press(|s: &mut State, tx: &mut Tx| s.shut(tx));
-    let place = el().pin(Some(side), Some(top), Some(side), Some(typing)).clip_corners([ROUND, ROUND, 0.0, 0.0]).child(whole);
-    Some(layer("sheets").child(shade).child(place))
+    let shade = if low(room, typing) { layer("sheet shade").live_offset(&s.glide.over.there) } else { layer("sheet shade") };
+    let shade = shade.fill(look.scrim).live_opacity(&s.glide.up).a11y_hidden().on_press(|s: &mut State, tx: &mut Tx| s.shut(tx));
+    let place = el().pin(Some(side), Some(top), Some(side), Some(typing)).clip_corners(if s.deep { [ROUND, ROUND, 0.0, 0.0] } else { [0.0; 4] }).child(whole);
+    Some(layer("sheets").transition(Transition::none()).child(shade).child(place))
 }
 
 fn layer(key: &'static str) -> El {
@@ -512,6 +518,11 @@ impl State {
         let up = (now / rest.min(at.max[1]).max(1.0)).clamp(0.0, 1.0);
         self.glide.up.set(up);
         self.glide.back.snap(1.0 - 0.06 * up);
+        // Its round corners stay out of the cut, and some room as well, because this may come a picture late.
+        self.glide.over.snap([0.0, -(now.min(at.viewport[1]) - ROUND - 60.0).max(0.0)]);
+        let deep = now > at.viewport[1] + 0.5;
+        let turned = self.deep != deep;
+        self.deep = deep;
         let held = matches!(at.source, ScrollSource::Direct);
         if !self.risen && up > 0.99 {
             self.risen = true;
@@ -521,7 +532,7 @@ impl State {
         }
         if up < 0.002 && before > up {
             self.sunk();
-        } else {
+        } else if !turned {
             tx.live_only();
         }
     }
@@ -543,7 +554,9 @@ impl State {
         self.meeting = None;
         self.detail = None;
         self.risen = false;
+        self.deep = false;
         self.glide.up.set(0.0);
+        self.glide.over.snap([0.0; 2]);
         self.glide.back.snap(1.0);
     }
 

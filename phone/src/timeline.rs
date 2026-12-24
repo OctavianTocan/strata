@@ -199,7 +199,15 @@ pub fn work(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Pi
     });
     let shift = if open { MIDDLE - 12.0 } else { 0.0 };
     let mark = mark(&kind, drawn, open, now).key("mark").absolute(12.0 - 21.0, 18.0 - 21.0).offset(shift, shift).offset_motion(MOVE).inert();
-    col().key(piece.line.clone()).w_full().fold_glide(MOVE).fold_feather(GAP + FOOT).children(back).child(card).child(mark)
+    let mut inside = col().key("in").w_full().transition(Transition::none()).children(back).child(card).child(mark);
+    if s.came.0 == piece.line {
+        // It comes flying from Home, each time as a new one.
+        inside = inside.key(format!("in {}", s.came.1));
+        if s.under_way() {
+            inside = inside.matched("trip").matched_motion(MOVE);
+        }
+    }
+    col().key(piece.line.clone()).w_full().fold_glide(MOVE).fold_feather(GAP + FOOT).child(inside)
 }
 
 /// Fades in on its way from there, and fades out on its way to there.
