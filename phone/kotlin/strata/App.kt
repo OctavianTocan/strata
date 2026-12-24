@@ -30,8 +30,19 @@ class App : Application() {
         )
     }
 
+    /** A screen that another one took over from ends after that one began. It must not stop what is the other's by then. */
+    fun left(screen: Activity) {
+        if (open != screen) return
+        open = null
+        updates.rest()
+    }
+
     /** Opens the app anew, with the screen that fits now. */
-    fun again() = startActivity(Intent(this, Main::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    fun again() {
+        // Every part of a download is told as well, and each would open it once more.
+        updates.rest()
+        startActivity(Intent(this, Main::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    }
 }
 
 lateinit var app: App

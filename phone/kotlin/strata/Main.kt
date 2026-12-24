@@ -107,7 +107,6 @@ class Main : RuneActivity() {
         // A page that stays empty for this long will never show anything.
         if (begun && SystemClock.elapsedRealtime() - since < 3_000) app.starts.left()
         begun = false
-        app.updates.rest()
-        if (app.open == this) app.open = null
+        app.left(this)
     }
 }

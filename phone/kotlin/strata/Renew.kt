@@ -205,8 +205,7 @@ class Renew : Activity() {
 
     override fun onStop() {
         super.onStop()
-        app.updates.rest()
-        if (app.open == this) app.open = null
+        app.left(this)
     }
 }
 
