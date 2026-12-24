@@ -1,0 +1,24 @@
+#!/bin/sh
+# Builds the app into target/strata.apk.
+#   NUMBER, NAME, UPDATES   its version and where it looks for the next one
+#   ID, LABEL               another app beside the real one, to try things out
+#   RUNE_ANDROID_KEYSTORE, RUNE_ANDROID_STORE_PASS, RUNE_ANDROID_KEY_ALIAS, RUNE_ANDROID_KEY_PASS
+#                           the key which signs it
+set -eu
+cd "$(dirname "$0")"
+out=${CARGO_TARGET_DIR:-$PWD/target}
+mkdir -p "$out"
+
+# Rune's packaging tool has to come from the very same commit as the library.
+commit=$(sed -n 's|^source = "git+https://github.com/anomalyco/rune?branch=dev#\(.*\)"$|\1|p' Cargo.lock | head -n 1)
+tool=$out/rune-$commit
+[ -x "$tool/bin/rune" ] || cargo install --quiet --locked --git https://github.com/anomalyco/rune --rev "$commit" --root "$tool" rune-cli
+
+sed -e "s|@ID@|${ID:-com.octaviantocan.strata}|g" -e "s|@LABEL@|${LABEL:-Strata}|" \
+    -e "s|@NUMBER@|${NUMBER:-1}|" -e "s|@NAME@|${NAME:-dev}|" -e "s|@UPDATES@|${UPDATES:-}|" \
+    AndroidManifest.xml > "$out/AndroidManifest.xml"
+rm -f "$out"/apk/*.apk
+"$tool/bin/rune" android build --release --abi arm64-v8a --strip symbols --minify --proguard-rules rules.pro --lib-name strata \
+    --android-manifest "$out/AndroidManifest.xml" --res res --source kotlin \
+    --min-sdk 33 --target-dir "$out" --out-dir "$out/apk"
+mv "$out"/apk/*.apk "$out/strata.apk"

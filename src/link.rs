@@ -99,6 +99,14 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
         }
         tokio::select! {
             changed = changes.changed() => changed?,
+            asked = connection.accept_bi() => {
+                let (mut send, mut recv) = asked?;
+                let question = tokio::time::timeout(Duration::from_secs(15), recv.read_to_end(1_000_000)).await??;
+                let said = tokio::task::block_in_place(|| crate::chat::answer(store, &serde_json::from_slice(&question)?));
+                let said = said.unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
+                send.write_all(said.to_string().as_bytes()).await?;
+                send.finish()?;
+            }
             _ = connection.closed() => return Ok(()),
             // `strata forget` runs in another process, so look again now and then.
             _ = tokio::time::sleep(Duration::from_secs(30)) => {}
@@ -113,7 +121,7 @@ async fn answer(incoming: Incoming, store: &Store, config: &Config) -> Result<()
 /// What the phone shows about this computer besides its entries.
 fn status(store: &Store, config: &Config) -> Result<String> {
     let next: Value = store.note("next")?.and_then(|n| serde_json::from_str(&n).ok()).unwrap_or(json!([]));
-    Ok(json!({"status": {"name": config.name, "next": next, "trouble": store.troubles()?, "words": model::words(store)?}}).to_string())
+    Ok(json!({"status": {"name": config.name, "next": next, "trouble": store.troubles()?, "words": model::words(store)?, "chats": true}}).to_string())
 }
 
 /// True when this is the code on the screen right now. A code works once, and a wrong guess ends it too.

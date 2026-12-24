@@ -168,7 +168,7 @@ fn look_file(store: &Store, config: &Config, path: &Path, mut place: Place, chan
 }
 
 /// Calls `each` with every whole line after `from`, and where it begins. Returns where the last whole line ends.
-fn lines(path: &Path, from: i64, mut each: impl FnMut(i64, &str) -> Result<bool>) -> Result<i64> {
+pub(crate) fn lines(path: &Path, from: i64, mut each: impl FnMut(i64, &str) -> Result<bool>) -> Result<i64> {
     let mut file = File::open(path)?;
     let mut reader: Box<dyn BufRead> = if path.extension().is_some_and(|e| e == "zst") {
         Box::new(BufReader::with_capacity(1 << 18, zstd::Decoder::new(file)?))
@@ -217,7 +217,7 @@ fn codex_imports() -> HashSet<String> {
 
 // ---- T3 Code ----
 
-fn t3_database() -> Option<Connection> {
+pub(crate) fn t3_database() -> Option<Connection> {
     let path = config::home().join(".t3/userdata/statev2.sqlite");
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     db.busy_timeout(Duration::from_secs(5)).ok()?;
@@ -240,7 +240,7 @@ fn iso(time: i64) -> String {
     DateTime::from_timestamp(time, 0).unwrap_or_default().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn seconds(iso: &str) -> Option<i64> {
+pub(crate) fn seconds(iso: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(iso).ok().map(|t| t.timestamp())
 }
 
@@ -291,7 +291,7 @@ fn t3_ais(db: &Connection, thread: &str, e: &Entry) -> Result<String> {
 // ---- Reading messages ----
 
 /// Text that programs put into a conversation, not the person.
-static INSERTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+pub(crate) static INSERTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ["system-reminder", "command-[a-z]+", "local-command[a-z-]*", "task-notification", "environment_context", "user_instructions", "INSTRUCTIONS"]
         .iter()
         .map(|tag| Regex::new(&format!(r"(?s)<{tag}\b[^>]*>.*?</{tag}>")).unwrap())
@@ -303,7 +303,7 @@ fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn parts(content: &Value) -> String {
+pub(crate) fn parts(content: &Value) -> String {
     let texts = content.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str());
     content.as_str().map(str::to_string).unwrap_or_else(|| texts.collect::<Vec<_>>().join("\n"))
 }

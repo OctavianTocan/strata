@@ -1,0 +1,177 @@
+//! Getting to know a computer: a sheet that says how far it is, and the small computer that flies to the button where all of them are found.
+
+use std::cell::OnceCell;
+use std::f32::consts::PI;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, ImpactStrength, Sequence, Tx, col, el, icon, text};
+use tokio::sync::oneshot;
+
+use crate::base::{ask, base};
+use crate::feel::{Press, main, swap};
+use crate::frame::Room;
+use crate::icons;
+use crate::link::{self, Invite};
+use crate::look::{self, Look};
+use crate::sheets::{HALF, TOP};
+use crate::state::{Sheet, State};
+
+/// A computer whose code is known.
+pub struct Meeting {
+    invite: Arc<Invite>,
+    pub step: Step,
+    answer: Option<oneshot::Receiver<anyhow::Result<()>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// A link brought the code, so the person decides.
+    Offered,
+    Going,
+    /// The code has been used.
+    Used,
+    Silent,
+}
+
+/// The small computer on its way to the button where all of them are found.
+pub struct Flight {
+    since: Instant,
+    /// The sheet it leaves stood all the way up.
+    high: bool,
+    poses: OnceCell<Sequence>,
+}
+
+/// How long it flies, and how far below the edge of the sheet it starts.
+const FLIGHT: Duration = Duration::from_millis(640);
+const BELOW: f32 = 108.0;
+
+impl Flight {
+    pub fn show(&self, look: &Look, room: Room) -> El {
+        let half = if self.high { 0.0 } else { (room.height * (1.0 - HALF) - room.top - TOP).max(0.0) };
+        let from = [room.width / 2.0, room.top + TOP + half + BELOW];
+        let to = [room.side + 22.0, room.top + 28.0];
+        let poses = *self.poses.get_or_init(|| Sequence::new(beats(to[0] - from[0], to[1] - from[1])));
+        tile(look).key("flight").absolute(from[0] - 32.0, from[1] - 32.0).sequence(poses).inert().a11y_hidden()
+    }
+}
+
+/// Up first and then across, leaning a little, and gone in the last moment.
+fn beats(x: f32, y: f32) -> &'static [Beat] {
+    let ease = CubicBezier::new(0.5, 0.0, 0.2, 1.0);
+    let steps = 24;
+    let pose = |step| {
+        let time: f32 = step as f32 / steps as f32;
+        let on = ease.eval(time);
+        Beat::new(FLIGHT.as_secs_f64() * f64::from(time))
+            .translate(on * on * x, (1.0 - (1.0 - on) * (1.0 - on)) * y)
+            .scale(1.0 + (44.0 / 64.0 - 1.0) * on)
+            .rotate((PI * on).sin() * 18.0_f32.to_radians())
+            .opacity(((1.0 - on) / 0.12).min(1.0))
+            .easing(Easing::Linear)
+    };
+    // It wants them for good, and a computer is met about once.
+    Box::leak((0..=steps).map(pose).collect())
+}
+
+impl Meeting {
+    pub fn sheet(&self, s: &State, look: &'static Look) -> El {
+        let name = &self.invite.host.name;
+        let (title, more, button) = match self.step {
+            Step::Offered => (format!("Connect to {name}?"), "What this computer records will show up on this phone.", Some("Connect")),
+            Step::Going => (format!("Connecting to {name}"), "Keep Strata open for a moment.", None),
+            Step::Used => (String::from("This code has been used"), "Run strata pair again on the computer and scan the new code.", Some("Scan again")),
+            Step::Silent => (format!("{name} did not answer"), "Check that it is awake and online, then try again.", Some("Try again")),
+        };
+        let words = col()
+            .w_full()
+            .gap(10.0)
+            .child(text(title.clone()).font(look::HEADLINE).color(look.ink).wrap().align(Align::Center).w_full())
+            .child(text(more).font(look::BODY_LARGE).color(look.soft).wrap().align(Align::Center).w_full().min_h(48.0));
+        let again = self.step == Step::Used;
+        let button = button.map(|words| {
+            main(s, look, "meet", words, None, true).w_full().on_press(move |s: &mut State, tx: &mut Tx| {
+                if again {
+                    s.shut(tx);
+                    ask("scan");
+                } else {
+                    s.connect();
+                }
+            })
+        });
+        col()
+            .w_full()
+            .px(16.0)
+            .pb(4.0)
+            .gap(14.0)
+            .items_center()
+            .child(tile(look).key("meet tile").opacity(if s.flight.is_some() { 0.0 } else { 1.0 }))
+            .child(swap(title, 1.0, words).w_full())
+            .children(button)
+    }
+}
+
+/// The small computer.
+fn tile(look: &Look) -> El {
+    el().size(64.0, 64.0).center().radius(22.0).fill(look.pale).child(icon(&icons::LAPTOP_MAC, 28.0).color(look.on_pale))
+}
+
+impl State {
+    /// A code has come. A scanned one was meant, one from a link is asked about.
+    pub fn meet(&mut self, link: &str, scanned: bool) {
+        let Some(invite) = Invite::read(link) else { return };
+        self.meeting = Some(Meeting { invite: Arc::new(invite), step: Step::Offered, answer: None });
+        self.ask(Sheet::Meet, "");
+        if scanned {
+            self.connect();
+        }
+    }
+
+    fn connect(&mut self) {
+        let Some(meeting) = &mut self.meeting else { return };
+        let (tell, answer) = oneshot::channel();
+        (meeting.step, meeting.answer) = (Step::Going, Some(answer));
+        let invite = meeting.invite.clone();
+        base().run.spawn(async move {
+            _ = tell.send(base().link.pair(&invite).await);
+            base().wake();
+        });
+    }
+
+    pub fn met(&mut self, tx: &mut Tx) {
+        tx.haptic(Haptic::Notify(HapticOutcome::Success));
+        self.flight = Some(Flight { since: Instant::now(), high: self.risen, poses: OnceCell::new() });
+        tx.wake_after(FLIGHT);
+        self.shut(tx);
+    }
+
+    /// True when the small computer has arrived.
+    pub fn landed(&mut self, tx: &mut Tx) -> bool {
+        let there = self.flight.as_ref().is_some_and(|flight| flight.since.elapsed() >= FLIGHT);
+        if there {
+            self.flight = None;
+            tx.haptic(Haptic::Impact(ImpactStrength::Light));
+        }
+        there
+    }
+
+    /// True when the computer has answered, or did not.
+    pub fn heard(&mut self, tx: &mut Tx) -> bool {
+        let Some(meeting) = &mut self.meeting else { return false };
+        let answer = match meeting.answer.as_mut().map(oneshot::Receiver::try_recv) {
+            None | Some(Err(oneshot::error::TryRecvError::Empty)) => return false,
+            Some(Err(oneshot::error::TryRecvError::Closed)) => Err(Step::Silent),
+            Some(Ok(Ok(()))) => Ok(()),
+            Some(Ok(Err(error))) => Err(if link::refused(&error) { Step::Used } else { Step::Silent }),
+        };
+        meeting.answer = None;
+        match answer {
+            Ok(()) => self.met(tx),
+            Err(step) => {
+                tx.haptic(Haptic::Notify(HapticOutcome::Error));
+                meeting.step = step;
+            }
+        }
+        true
+    }
+}

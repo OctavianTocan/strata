@@ -1,0 +1,8 @@
+<resources>
+    <color name="ground">#EEECE7</color>
+    <color name="terracotta">#A6522C</color>
+    <style name="Strata" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:windowSplashScreenBackground">@color/ground</item>
+    </style>
+</resources>

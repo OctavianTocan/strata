@@ -1,7 +1,9 @@
 /target
+phone/target
 phone/.gradle
 phone/.kotlin
 phone/**/build
+!phone/build
 phone/local.properties
 *.jks
 .idea
