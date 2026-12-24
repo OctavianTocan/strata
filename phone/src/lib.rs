@@ -38,7 +38,7 @@ static FONTS: &[&[u8]] = &[include_bytes!("../fonts/flex.ttf")];
 pub fn run() {
     let app = App::new(AppSpec {
         fonts: FONTS,
-        families: ("Google Sans Flex", "monospace"),
+        families: ("Google Sans Flex", "ui-monospace"),
         setup: Some(|_, waker| {
             look::count_to_24(base().start.full);
             base().watch(waker);

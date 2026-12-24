@@ -5,7 +5,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use rune::{Color, El, Haptic, Icon, ImpactStrength, Live, ScrollAnchor, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSource, Tx, col, el, icon, row, text};
+use rune::{Color, El, Haptic, Icon, ImpactStrength, Live, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSource, Tx, col, el, icon, row, text};
 
 use crate::base::base;
 use crate::feel::{MOVE, MOVE_FAST, Press, pane, round, swift};
@@ -297,7 +297,7 @@ impl State {
             tx.scroll_to_instant(LISTS[TIMELINE], 0.0, 0.0);
             self.fold_to([0.0, 0.0], 1.0, tx);
         } else {
-            tx.scroll_to_anchor(ScrollAnchor::new(format!("day {day}"), -4.0));
+            tx.scroll_key_to(format!("day {day}"), 4.0);
             self.fold_to([56.0, -53.0], SMALL, tx);
         }
         tx.haptic(Haptic::Selection);

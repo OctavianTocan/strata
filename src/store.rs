@@ -292,6 +292,17 @@ impl Store {
         rows(&self.db.lock().unwrap(), sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
     }
 
+    /// The folders the work of each project happened in, the most common first.
+    pub fn folders(&self) -> Result<HashMap<String, Vec<String>>> {
+        let sql = "select w.project, e.project from entry e join work w on w.id = e.work
+                   where e.gone = 0 and w.project != '' and e.project != '' group by 1, 2 order by count(*) desc";
+        let mut folders: HashMap<String, Vec<String>> = HashMap::new();
+        for (project, folder) in rows(&self.db.lock().unwrap(), sql, [], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            folders.entry(project).or_default().push(folder);
+        }
+        Ok(folders)
+    }
+
     /// Pieces of work that are part of no project yet, the last one first, each with its folder and first steps, and the number of its last change.
     pub fn loose(&self) -> Result<Vec<(String, String, i64)>> {
         let sql = "select w.id, w.name || ' ['
@@ -418,6 +429,18 @@ impl Store {
             tx.execute("update work set project = ?2, seq = ?3 where id = ?1", params![id, to, seq])?;
         }
         tx.execute("insert or replace into look values (0, ?1, ?2)", [seq, now()])?;
+        tx.commit()?;
+        drop(db);
+        self.changed.send_modify(|n| *n += 1);
+        Ok(())
+    }
+
+    /// Keeps better names and descriptions of projects, which follow this version of the rules.
+    pub fn name(&self, projects: &[Project], rules: i64) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        keep(&tx, projects)?;
+        tx.execute("insert or replace into look values (-1, ?1, ?2)", [rules, now()])?;
         tx.commit()?;
         drop(db);
         self.changed.send_modify(|n| *n += 1);

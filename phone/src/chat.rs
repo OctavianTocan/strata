@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::sync::Arc;
 
 use rune::text::measure;
-use rune::{Color, El, EnterKeyHint, GrowthSpec, Icon, ScrollAnchor, ScrollPos, TextEdit, Transition, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, El, EnterKeyHint, GrowthSpec, Icon, ScrollPos, TextEdit, Transition, Tx, col, el, icon, rich, row, text, text_input};
 use serde_json::{Value, json};
 
 use crate::base::base;
@@ -288,7 +288,7 @@ impl State {
         let Some(find) = self.reader.find.as_mut().filter(|find| !find.places.is_empty()) else { return };
         find.at = (find.at as isize + way).rem_euclid(find.places.len() as isize) as usize;
         let (i, _) = find.places[find.at];
-        tx.scroll_to_anchor(ScrollAnchor::new(format!("message {i}"), 0.0));
+        tx.scroll_key_to(format!("message {i}"), 0.0);
     }
 
     /// The steps behind one folded line.
@@ -386,7 +386,7 @@ pub fn reader(s: &State, look: &'static Look, room: Room, record: &Record, id: &
     };
     let down = s.reader.below.then(|| {
         round(s, look, "down", "To the end", &icons::ARROW_DOWNWARD, false)
-            .pin(Some(room.width / 2.0 - 22.0), None, None, Some(room.below + 16.0))
+            .pin(Some(room.width / 2.0 - 22.0), None, None, Some(room.foot() - 8.0))
             .transition(Transition::scale(0.6).combined(Transition::opacity()))
             .transition_motion(swift(0.2), swift(0.15))
             .on_press(|_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(LIST))
@@ -401,12 +401,13 @@ pub fn reader(s: &State, look: &'static Look, room: Room, record: &Record, id: &
         .on_press(|s: &mut State, _: &mut Tx| s.reader.menu = !s.reader.menu);
     let name = if chat.name.is_empty() { &*entry.title } else { &*chat.name };
     let page = page.child(named(name)).children(earlier(s, look, room, chat));
-    Some(if s.reader.menu { page.children(menu(look, room, key, chat)).child(more) } else { page.child(more) })
+    Some(if s.reader.menu { page.children(menu(look, room, key, name, chat)).child(more) } else { page.child(more) })
 }
 
 /// What can be done with the conversation, on a card below the round button, and the way to put it away.
-fn menu(look: &'static Look, room: Room, key: &str, chat: &Arc<Chat>) -> [El; 2] {
+fn menu(look: &'static Look, room: Room, key: &str, name: &str, chat: &Arc<Chat>) -> [El; 2] {
     let (key, chat) = (key.to_string(), chat.clone());
+    let name = text(name).font(look::LABEL).color(look.soft).w_full().nowrap().truncate();
     let card = col()
         .key("card")
         .role("menu")
@@ -419,6 +420,7 @@ fn menu(look: &'static Look, room: Room, key: &str, chat: &Arc<Chat>) -> [El; 2]
         .afloat(look)
         .transition(Transition::scale(0.92).combined(Transition::opacity()))
         .transition_motion(swift(0.15), swift(0.12))
+        .child(el().w_full().px(17.0).pt(10.0).pb(6.0).child(name))
         .child(choice(look, "Conversation outline", &icons::OUTLINE, move |s, _| s.ask(Sheet::Outline(key.clone()), "")))
         .child(choice(look, "Find in chat", &icons::SEARCH, |s, _| s.reader.find = Some(Find::default())))
         .child(choice(look, "Copy the chat", &icons::COPY, move |_, tx| tx.copy(chat.whole())));
@@ -457,7 +459,8 @@ fn held(look: &'static Look, room: Room, chat: &Chat, i: usize, y: f32) -> Optio
         .afloat(look)
         .transition(Transition::scale(0.92).combined(Transition::opacity()))
         .transition_motion(swift(0.15), swift(0.12))
-        .child(text(look::clock(at)).font(look::LABEL).color(look.soft).px(17.0).pt(9.0).pb(5.0))
+        .child(text(look::clock(at)).font(look::LABEL).color(look.soft).px(17.0).pt(10.0).pb(9.0))
+        .child(ruled(look))
         .child(choice(look, "Copy message", &icons::COPY, move |_, tx| tx.copy(copy.clone())))
         .child(choice(look, "Select text", &icons::EDIT_NOTE, move |s, _| s.ask(Sheet::Said(select.clone()), "")));
     Some([layer().key("message away").hit().on_press(|s: &mut State, _: &mut Tx| s.reader.held = None), card])
@@ -467,6 +470,11 @@ fn held(look: &'static Look, room: Room, chat: &Chat, i: usize, y: f32) -> Optio
 pub fn picking(look: &'static Look, said: &str) -> El {
     let said = text(plain(said).trim().to_string()).font(look::SAID).color(look.ink).w_full().wrap().selectable(true);
     col().w_full().px(20.0).pb(24.0).child(said)
+}
+
+/// The thin line below the first words of a card.
+fn ruled(look: &'static Look) -> El {
+    el().w_full().px(17.0).pb(4.0).child(el().w_full().h(1.0).fill(look.hairline))
 }
 
 fn choice(look: &'static Look, words: &'static str, picture: &'static Icon, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -509,7 +517,7 @@ fn earlier(s: &State, look: &'static Look, room: Room, chat: &Chat) -> Option<El
         .ink(look.ink, 44.0)
         .child(icon(&icons::ARROW_UPWARD, 20.0).color(look.ink))
         .child(text("Previous message").font(look::LABEL_LARGE).color(look.ink).nowrap())
-        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_anchor(ScrollAnchor::new(format!("message {i}"), 0.0)));
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_key_to(format!("message {i}"), 0.0));
     let line = row().key("earlier line").pin(Some(0.0), Some(room.top + 62.0), Some(0.0), None).justify_center().child(pill);
     Some(line.transition(Transition::offset(0.0, -12.0).combined(Transition::opacity())).transition_motion(swift(0.2), swift(0.15)))
 }
@@ -558,19 +566,23 @@ fn field(look: &'static Look, room: Room, find: &Find) -> El {
 }
 
 fn messages(look: &'static Look, room: Room, chat: &Arc<Chat>, start: i64) -> El {
-    let (all, first) = (chat.clone(), chat.row_at(start));
+    let (all, first, many) = (chat.clone(), chat.row_at(start), chat.rows.len());
     let rows = col()
         .w_full()
         .pb(room.below + 84.0)
         .virtual_rows::<State>(chat.rows.len(), 96.0, |_: &State, i: usize| format!("message {i}").into(), move |s: &State, i: usize| holding(s, look, room, &all, i))
         .growth(GrowthSpec::default())
-        .on_visible_rows(|s: &mut State, shown| {
-            s.reader.first = shown.start;
-            s.reader.up
+        .on_visible_rows(move |s: &mut State, shown| {
+            let seen = &mut s.reader;
+            seen.first = shown.start;
+            // As long as nobody has moved the page, only this tells that there is more further down.
+            let more = seen.at == 0.0 && !seen.below && shown.end < many;
+            seen.below |= more;
+            seen.up || more
         });
     sheet(look, room, -RISE, rows)
         .key(LIST)
-        .on_mount(move |_: &mut State, tx: &mut Tx| tx.scroll_to_anchor(ScrollAnchor::new(format!("message {first}"), 0.0)))
+        .on_mount(move |_: &mut State, tx: &mut Tx| tx.scroll_key_to(format!("message {first}"), 0.0))
         .on_scroll_offset_state(|s: &mut State, at: ScrollPos, tx: &mut Tx| {
             let (off, seen) = (at.offset[1], &mut s.reader);
             let (below, went) = (at.max[1] - off > 300.0, off - seen.at);
@@ -587,6 +599,7 @@ fn messages(look: &'static Look, room: Room, chat: &Arc<Chat>, start: i64) -> El
 
 /// What was asked and answered, one card each, to jump to.
 pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
+    use crate::look::Dated as _;
     let Some(Heard::Here(chat)) = s.chats.get(key) else { return el() };
     let words = s.words.text.trim().to_lowercase();
     let has = |said: &str| !places(said, &words).is_empty();
@@ -601,14 +614,21 @@ pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
     let (all, many) = (chat.clone(), shown.len());
     let part = move |_: &State, n: usize| {
         let i = shown[n];
-        let (who, picture, at, said) = match &all.rows[i] {
-            Row::Person { at, text, .. } => ("You", &icons::PERSON, *at, text.clone()),
-            Row::Ai { at, text } => ("Answer", &icons::FORUM, *at, plain(text)),
+        let (who, picture, at, said, lines) = match &all.rows[i] {
+            Row::Person { at, text, .. } => ("You", &icons::PERSON, *at, text.clone(), 1),
+            Row::Ai { at, text } => ("Answer", &icons::FORUM, *at, plain(text), 2),
             _ => return el(),
         };
         let said = said.split_whitespace().take(40).collect::<Vec<_>>().join(" ");
-        let head = row().w_full().gap(8.0).child(text(who).font(look::LABEL_LARGE).color(look.ink).grow(1.0)).child(text(look::clock(at)).font(look::LABEL).color(look.soft));
-        let words = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(head).child(text(said).font(look::BODY).color(look.soft).w_full().max_lines(2).wrap());
+        let when = format!("{}, {}", look::clock(at), crate::record::day_of(at).brief());
+        let words = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .gap(2.0)
+            .child(text(who).font(look::BODY).color(look.soft))
+            .child(text(said).font(look::BODY_LARGE).color(look.ink).w_full().max_lines(lines).wrap())
+            .child(text(when).font(look::BODY_SMALL).color(look.soft));
         row()
             .role("button")
             .label(who)
@@ -617,14 +637,14 @@ pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
             .px(16.0)
             .py(12.0)
             .gap(12.0)
-            .radius(20.0)
+            .corners(crate::feel::part(n, many, 20.0))
             .fill(look.card)
             .ink(look.ink, 76.0)
             .child(el().size(28.0, 28.0).center().radius(14.0).fill(look.fill).child(icon(picture, 18.0).color(look.soft)))
             .child(words)
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.shut(tx);
-                tx.scroll_to_anchor(ScrollAnchor::new(format!("message {i}"), 0.0));
+                tx.scroll_key_to(format!("message {i}"), 0.0);
             })
     };
     col().w_full().px(16.0).pb(24.0).virtual_rows::<State>(many, 78.0, |_: &State, n: usize| format!("part {n}").into(), part).growth(GrowthSpec::default())
@@ -692,7 +712,7 @@ pub fn steps(s: &State, look: &'static Look, key: &str, i: usize) -> Option<(Str
     for (n, step) in steps.iter().enumerate() {
         let step = s.titles.get(&step.id).unwrap_or(step);
         let (name, id) = (step.name(), step.id.clone());
-        let line = |on: bool| el().w(1.0).fill(if on { look.hairline } else { Color::TRANSPARENT });
+        let line = |on: bool| el().w(1.0).fill(if on { look.line } else { Color::TRANSPARENT });
         let rail = col().w(24.0).self_stretch().items_center().gap(4.0).child(line(n > 0).h(12.0)).child(icon(picture(&step.kind), 20.0).color(look.soft)).child(line(n + 1 < steps.len()).grow(1.0));
         all = all.child(
             row()
@@ -706,7 +726,7 @@ pub fn steps(s: &State, look: &'static Look, key: &str, i: usize) -> Option<(Str
                 .radius(16.0)
                 .ink(look.ink, 52.0)
                 .child(rail)
-                .child(text(&name).font(look::LABEL_LARGE).color(look.ink).max_lines(2).wrap().grow(1.0).shrink().min_w(0.0).py(16.0))
+                .child(text(&name).font(look::TITLE).color(look.ink).max_lines(2).wrap().grow(1.0).shrink().min_w(0.0).py(14.0))
                 .children(step.bad.then(|| icon(&icons::WARNING, 20.0).color(look.error).self_center()))
                 .child(icon(&icons::CHEVRON_RIGHT, 20.0).color(look.soft).self_center())
                 .on_press(move |s: &mut State, _: &mut Tx| s.step(&id)),

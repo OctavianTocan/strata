@@ -38,7 +38,9 @@ pub fn sheet(s: &State, look: &'static Look, room: Room, typing: f32, record: &A
     let (title, body) = inside(s, look, record, s.sheet.as_ref()?)?;
     let top = room.top + TOP;
     let tall = room.height - top - typing;
-    let rest = (room.height * HALF).min(tall);
+    // What can be long and is looked through opens in full height.
+    let full = matches!(s.sheet, Some(Sheet::Outline(_)));
+    let rest = if full { tall } else { (room.height * HALF).min(tall) };
     let side = ((room.width - 640.0) / 2.0).max(0.0);
     let stop = |key: &'static str, y: f32| {
         el().key(key).absolute(0.0, y).size(1.0, 1.0).scroll_snap_align(ScrollSnapAlign::Start).scroll_snap_stop(ScrollSnapStop::Always)
@@ -53,6 +55,7 @@ pub fn sheet(s: &State, look: &'static Look, room: Room, typing: f32, record: &A
     let panel = col()
         .key("sheet full")
         .w_full()
+        .min_h(if full { tall } else { 0.0 })
         .fill(look.panel)
         .corners([ROUND, ROUND, 0.0, 0.0])
         .scroll_snap_align(ScrollSnapAlign::Start)
@@ -121,7 +124,9 @@ fn inside(s: &State, look: &'static Look, record: &Arc<Record>, sheet: &Sheet) -
         Sheet::Goal => ("Which project is it a part of?".into(), goal(s, look, record)),
         Sheet::Fresh => ("What’s new".into(), fresh(s, look)),
         Sheet::Outline(key) => {
-            let words = el().w_full().px(16.0).pb(12.0).child(field(s, look, "Words from a message", (1, 1), false));
+            let glass = el().absolute(30.0, 14.0).inert().child(icon(&icons::SEARCH, 24.0).color(look.soft));
+            let field = field(s, look, "Words from a message", (1, 1), false).pl(48.0).radius(26.0).fill(look.card);
+            let words = el().w_full().px(16.0).pb(12.0).child(field).child(glass);
             ("Conversation outline".into(), col().w_full().child(words).child(crate::chat::outline(s, look, key)))
         }
         Sheet::Said(said) => ("Select text".into(), crate::chat::picking(look, said)),
