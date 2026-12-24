@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.format.DateFormat
 import dev.rune.RuneActivity
 import java.io.File
@@ -67,18 +68,22 @@ class Starts(context: Context, private val version: Int) {
     /** Counts this start as a death until it has worked. */
     fun begin() = keep(row + 1, all + 1)
     fun worked() { if (row > 0) keep(0, all - 1) }
+    /** It was left too early to tell. */
+    fun left() = keep(row - 1, all - 1)
     fun again() = keep(1, all)
     private fun keep(row: Int, all: Int) { this.row = row; this.all = all; file.writeText("$version $row $all") }
 }
 
 class Main : RuneActivity() {
     private var begun = false
+    private var since = 0L
 
     override fun nativeLibraryName() = "strata"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         app.starts.begin()
         begun = true
+        since = SystemClock.elapsedRealtime()
         Native.load()
         super.onCreate(savedInstanceState)
         // Otherwise Android puts its own bar behind the three buttons.
@@ -99,8 +104,9 @@ class Main : RuneActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Leaving before the first picture is no death.
-        worked()
+        // A page that stays empty for this long will never show anything.
+        if (begun && SystemClock.elapsedRealtime() - since < 3_000) app.starts.left()
+        begun = false
         app.updates.rest()
         if (app.open == this) app.open = null
     }

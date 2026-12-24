@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use rune::{GrowthSpec, Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
 
+use crate::base::base;
 use crate::glass::{GLASS, REACH};
 use crate::look::{self, Kind, Look, Tint};
 use crate::shapes::{self, Reach, SHAPES};
@@ -70,8 +71,12 @@ fn lying(look: &Look) -> [Shadow; 2] {
 
 /// The glass of a floating part. It lies under its content and takes its size.
 pub fn pane(look: &Look, radius: f32) -> El {
-    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(radius)
+    let pane = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius);
+    // After a start that failed there are no special effects.
+    if base().start.plain {
+        return pane.fill(look.panel.alpha(0.94)).border(1.0, look.line);
+    }
+    pane
         .effect(GLASS)
         .effect_data([look.dark as u8 as f32, 18.0, 14.0, 0.58])
         .effect_backdrop(true)
