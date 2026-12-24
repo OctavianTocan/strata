@@ -45,7 +45,7 @@ class Updates(private val context: Context) {
 
     /** What the server said last. So the app knows of a newer version from its first moment, also without a connection. */
     private val said get() = runCatching { JSONObject(kept.getString("offer", null)!!) }.getOrNull()
-    @Volatile var offer: Offer? = said?.newer()
+    @Volatile var offer: Offer? = said?.newer().takeIf { server.isNotEmpty() }
         private set
     @Volatile var phase = Phase.Ready
         private set
