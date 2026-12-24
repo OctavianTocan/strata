@@ -114,8 +114,9 @@ fn day(s: &State, look: &'static Look, record: &Arc<Record>, date: NaiveDate, da
     match day {
         None => works = works.child(text("Nothing yet today.").key("nothing").font(look::BODY_LARGE).color(look.soft).pt(18.0)),
         Some(day) => {
-            let now = s.current().map(|piece| piece.line.as_str());
-            let (going, done): (Vec<_>, Vec<_>) = day.pieces.iter().partition(|piece| Some(piece.line.as_str()) == now);
+            // It may have begun on an earlier day, but it goes on today.
+            let now = s.current().filter(|_| date == day_of(s.now)).map(|piece| piece.id.as_str());
+            let (going, done): (Vec<_>, Vec<_>) = day.pieces.iter().partition(|piece| Some(piece.id.as_str()) == now);
             for piece in going {
                 works = works.child(work(s, look, record, piece, true));
             }
@@ -441,7 +442,7 @@ pub fn origin(s: &State, look: &'static Look, record: &Arc<Record>, entry: &Arc<
             .on_press(move |s: &mut State, _: &mut Tx| s.read(&entry))
     });
     let words = text(place).font(look::LABEL).color(look.soft).wrap().shrink().min_w(0.0);
-    let whose = row().min_h(20.0).center_y().gap(6.0).children(computer).child(words);
+    let whose = row().min_h(20.0).max_w_full().shrink().min_w(0.0).center_y().gap(6.0).children(computer).child(words);
     // The button takes a line of its own where there's little room.
     row().w_full().flex_wrap().center_y().gaps(8.0, 14.0).child(whose).children(chat)
 }
