@@ -1,14 +1,17 @@
 #!/bin/bash
-# Builds and signs the phone app when it has changed, and offers it to the phones.
+# Builds and signs the phone app when it has changed, and offers it to the phones. Then it does the same for browsers.
 # strata-build.timer runs this every two minutes, right after fetching the newest code.
 set -euo pipefail
 umask 022
 home=~/strata
 updates=$home/www/updates
+app=$home/www/app
 cd "$(dirname "$0")/../phone"
 
 commit=$(git log -1 --format=%H -- .)
-grep -qs "$commit" "$updates/strata.json" && exit
+phones() { grep -qs "$commit" "$updates/strata.json"; }
+browsers() { grep -qs "$commit" "$app/commit"; }
+phones && browsers && exit
 # A build that failed is tried again after an hour, or as soon as the app changes.
 [ "$(cat "$home/tried" 2> /dev/null)" = "$commit" ] && [ -n "$(find "$home/tried" -mmin -60)" ] && exit
 echo "$commit" > "$home/tried"
@@ -18,20 +21,38 @@ number=$(($(git log -1 --format=%ct -- .) / 60))
 name=$(date -d "@$((number * 60))" +%Y.%m.%d-%H%M)
 export NUMBER=$number NAME=$name ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006 RUSTUP_TOOLCHAIN=1.100.1
 export CARGO_TARGET_DIR=$home/target PATH=~/.cargo/bin:$home/tools/kotlin/bin:$PATH
-export RUNE_ANDROID_KEYSTORE=$home/signing/strata.jks RUNE_ANDROID_KEY_ALIAS=strata
-RUNE_ANDROID_STORE_PASS=$(cat "$home/signing/password")
-export RUNE_ANDROID_STORE_PASS
-./build
 
-file=strata-$number.apk
-cp "$CARGO_TARGET_DIR/strata.apk" "$updates/$file"
-# What is new are the points in the messages of the last commits. Versions up to 2026.12.23-0237 only read the first 10,000 bytes.
-news=$(git log -8 --format='%ct%x1f%b%x1e' -- . | jq -Rsc '[split("\u001e")[] | split("\u001f") | select(length == 2)
-  | {code: (.[0] | ltrimstr("\n") | tonumber / 60 | floor), notes: [.[1] | gsub("\n +"; " ") | split("\n")[] | select(startswith("- ")) | .[2:]]} | select(.notes != [])]')
-printf '{"versionCode":%d,"versionName":"%s","size":%d,"sha256":"%s","file":"%s","commit":"%s","news":%s}\n' \
-  "$number" "$name" "$(stat -c %s "$updates/$file")" "$(sha256sum "$updates/$file" | cut -d' ' -f1)" "$file" "$commit" "$news" > "$updates/new"
-mv "$updates/new" "$updates/strata.json"
-ln -sfn "$file" "$updates/strata.apk"
-# Phones may still be downloading the version before this one.
-find "$updates" -name 'strata-*.*' ! -name "${file%.apk}.*" -mmin +60 -delete
-echo "published $name"
+if ! phones; then
+  export RUNE_ANDROID_KEYSTORE=$home/signing/strata.jks RUNE_ANDROID_KEY_ALIAS=strata
+  RUNE_ANDROID_STORE_PASS=$(cat "$home/signing/password")
+  export RUNE_ANDROID_STORE_PASS
+  ./build
+
+  file=strata-$number.apk
+  cp "$CARGO_TARGET_DIR/strata.apk" "$updates/$file"
+  # What is new are the points in the messages of the last commits. Versions up to 2026.12.23-0237 only read the first 10,000 bytes.
+  news=$(git log -8 --format='%ct%x1f%b%x1e' -- . | jq -Rsc '[split("\u001e")[] | split("\u001f") | select(length == 2)
+    | {code: (.[0] | ltrimstr("\n") | tonumber / 60 | floor), notes: [.[1] | gsub("\n +"; " ") | split("\n")[] | select(startswith("- ")) | .[2:]]} | select(.notes != [])]')
+  printf '{"versionCode":%d,"versionName":"%s","size":%d,"sha256":"%s","file":"%s","commit":"%s","news":%s}\n' \
+    "$number" "$name" "$(stat -c %s "$updates/$file")" "$(sha256sum "$updates/$file" | cut -d' ' -f1)" "$file" "$commit" "$news" > "$updates/new"
+  mv "$updates/new" "$updates/strata.json"
+  ln -sfn "$file" "$updates/strata.apk"
+  # Phones may still be downloading the version before this one.
+  find "$updates" -name 'strata-*.*' ! -name "${file%.apk}.*" -mmin +60 -delete
+  echo "published $name"
+fi
+
+if ! browsers; then
+  ./build-web
+  web=$CARGO_TARGET_DIR/web
+  find "$web/build" -type f -size +1 -exec gzip -k9 {} + -exec zstd -qk19 {} +
+  mkdir -p "$app"
+  cp -r "$web/build" "$web/icon.svg" "$web/app.webmanifest" "$app/"
+  # The page comes last: it names the folder that its build lies in.
+  cp "$web/index.html" "$app/new"
+  mv "$app/new" "$app/index.html"
+  echo "$commit" > "$app/commit"
+  # Browsers may still be loading from the build before this one.
+  find "$app/build" -mindepth 1 -maxdepth 1 -mmin +1440 ! -path "$app/build/$(ls "$web/build")" -exec rm -r {} +
+  echo "published $name for browsers"
+fi

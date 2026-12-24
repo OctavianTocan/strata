@@ -1,6 +1,9 @@
 //! The doors between the app's small Kotlin part and everything here.
 
-use crate::base::{base, begin};
+use crate::{
+    base::{base, begin},
+    store::Store,
+};
 use jni::{
     EnvUnowned, JavaVM,
     errors::ThrowRuntimeExAndDefault,
@@ -25,7 +28,7 @@ pub extern "system" fn Java_strata_Native_begin<'a>(mut env: EnvUnowned<'a>, cla
             std::mem::forget(context);
             let _ = KOTLIN.set(env.new_global_ref(&class)?);
         }
-        if let Err(error) = serde_json::from_str(&start.to_string()).map_err(Into::into).and_then(begin) {
+        if let Err(error) = serde_json::from_str(&start.to_string()).map_err(Into::into).and_then(|start| begin(start, |start| Store::open(&start.file))) {
             log::error!("cannot begin: {error:#}");
         }
         Ok(())
@@ -36,7 +39,7 @@ pub extern "system" fn Java_strata_Native_begin<'a>(mut env: EnvUnowned<'a>, cla
 /// Asks all computers for what is new, and comes back when they have answered.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_strata_Native_sync<'a>(_: EnvUnowned<'a>, _: JClass<'a>) {
-    base().run.block_on(base().link.clone().sync());
+    base().run.wait(base().link.clone().sync());
 }
 
 #[unsafe(no_mangle)]

@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{SystemTime, UNIX_EPOCH},
 };
+use rune::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
 /// The project of work that the person took out of every project.
@@ -238,8 +238,28 @@ fn table(db: &Connection, sql: &str, with: impl Params) -> rusqlite::Result<Vec<
 }
 
 impl Store {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: &Path) -> Result<Self> {
-        let mut db = Connection::open(path)?;
+        Self::with(Connection::open(path)?)
+    }
+
+    /// A record in memory, filled with a copy of an earlier one.
+    #[cfg(target_arch = "wasm32")]
+    pub fn copied(earlier: Option<&[u8]>) -> Result<Self> {
+        let mut db = Connection::open_in_memory()?;
+        if let Some(earlier) = earlier {
+            db.deserialize_read_exact("main", earlier, earlier.len(), false)?;
+        }
+        Self::with(db)
+    }
+
+    /// The whole record as one file.
+    #[cfg(target_arch = "wasm32")]
+    pub fn copy(&self) -> Result<Vec<u8>> {
+        Ok(self.db().serialize("main")?.to_vec())
+    }
+
+    fn with(mut db: Connection) -> Result<Self> {
         let from = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? as usize;
         if from < STEPS.len() {
             let all = db.transaction()?;

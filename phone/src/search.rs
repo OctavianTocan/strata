@@ -210,7 +210,7 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
                         hits[at].open(s, tx);
                     }
                 })
-                .on_mount(|_: &mut State, tx: &mut Tx| tx.focus(FIELD, false)),
+                .on_mount(|_: &mut State, tx: &mut Tx| tx.focus_when_shown(FIELD, false)),
         )
         .children(some.then(|| {
             el().key("search clear")

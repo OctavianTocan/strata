@@ -1,6 +1,6 @@
 # Strata
 
-Strata keeps a private timeline of what you do on your computer and shows it on your phone.
+Strata keeps a private timeline of what you do on your computer and shows it on your phone or in a browser.
 
 On a Mac it looks at the screen while you work. On a Mac or Linux it can also read your conversations with coding agents (Codex, Claude Code and T3 Code). It turns both into short entries, gathers the ones that belong to the same piece of work, and sends them to a small Android app.
 
@@ -30,6 +30,8 @@ Setup signs you in, asks what to read, starts Strata at login and shows a code f
 
 Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. After that, the app offers each new version by itself, and is updated before you go on. The button at the top right opens a field for your own words: how Strata should write, and what it should know about you.
 
+Strata also runs in a browser. `strata pair` shows an address for it: open that, and the browser is paired like a phone. It keeps the timeline in its own storage, so other people who use the same browser can read it.
+
 ## Server
 
 The server runs the relay and builds the phone app. Any Debian or Ubuntu machine with a public web address works, such as `strata.example.com`.
@@ -38,12 +40,12 @@ The server runs the relay and builds the phone app. Any Debian or Ubuntu machine
 server/setup <your server>
 ```
 
-It needs git, jq, a Java 21 development kit, an Android SDK in `~/Android/Sdk` with NDK 27.1.12297006, the Kotlin compiler in `~/strata/tools/kotlin`, and Rust 1.100.1 with the target `aarch64-linux-android`. Every two minutes it checks this repository, and when the phone app has changed it builds, signs and offers the new version. Lines that start with `- ` in the messages of commits to `phone` are what the app shows as new.
+It needs git, jq, clang, zstd, a Java 21 development kit, an Android SDK in `~/Android/Sdk` with NDK 27.1.12297006, the Kotlin compiler in `~/strata/tools/kotlin`, and Rust 1.100.1 with the targets `aarch64-linux-android` and `wasm32-unknown-unknown`. Every two minutes it checks this repository, and when the app has changed it builds, signs and offers the new version, and puts the same app for browsers at `https://<your server>/app/`. Lines that start with `- ` in the messages of commits to `phone` are what the app shows as new.
 
 The word that computers use to reach the relay is in `~/strata/token`. Keep a copy of `~/strata/signing`: phones only accept updates signed with that key.
 
 ## Folders
 
 - `src`: the program for Mac and Linux
-- `phone`: the Android app, built on [Rune](https://github.com/anomalyco/rune)
-- `server`: the relay and the phone app's updates
+- `phone`: the app for Android and browsers, built on [Rune](https://github.com/anomalyco/rune)
+- `server`: the relay, the phone app's updates and the app for browsers

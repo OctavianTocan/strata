@@ -545,7 +545,7 @@ fn field(look: &'static Look, room: Room, find: &Find) -> El {
         .enter_key_hint(EnterKeyHint::Search)
         .on_edit_opt(|s: &mut State| s.reader.find.as_mut().map(|find| &mut find.words))
         .on_submit(|s: &mut State, tx: &mut Tx| s.next_place(1, tx))
-        .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("find field", false))
+        .on_mount(|_: &mut State, tx: &mut Tx| tx.focus_when_shown("find field", false))
         .grow(1.0)
         .min_w(0.0);
     let count = (!find.sought.trim().is_empty()).then(|| text(format!("{}/{many}", if many > 0 { find.at + 1 } else { 0 })).font(look::BODY).color(look.soft).nowrap().px(4.0));

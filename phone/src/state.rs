@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use chrono::NaiveDate;
 use rune::{Haptic, HapticOutcome, Live, ScrollGlide, TextEdit, Tx, VelocityTracker};
@@ -141,6 +142,8 @@ pub struct State {
     pub turned: usize,
     pub sheet: Option<Sheet>,
     pub meeting: Option<Meeting>,
+    /// The person wants to paste the address of a computer.
+    pub asked: bool,
     pub flight: Option<Flight>,
     pub detail: Option<Detail>,
     /// The sheet has arrived once.

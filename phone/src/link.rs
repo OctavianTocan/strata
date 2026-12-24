@@ -7,6 +7,7 @@ use iroh::{
     endpoint::{Connection, presets},
 };
 use iroh_relay::{RelayConfig, RelayMap, RelayQuicConfig};
+use n0_future::{task::JoinSet, time::{sleep, timeout}};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -14,11 +15,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tokio::{
-    sync::{Notify, watch},
-    task::JoinSet,
-    time::{sleep, timeout},
-};
+use tokio::sync::{Notify, watch};
 
 const PROTOCOL: &[u8] = b"strata/1";
 
@@ -33,12 +30,11 @@ pub struct Invite {
 }
 
 impl Invite {
+    /// Reads the code, or the web address below it, which says the same behind its `#`.
     pub fn read(link: &str) -> Option<Self> {
         let link = url::Url::parse(link.trim()).ok()?;
-        if link.scheme() != "strata" || link.host_str() != Some("pair") {
-            return None;
-        }
-        let mut said: HashMap<String, String> = link.query_pairs().into_owned().collect();
+        let said = if link.scheme() == "strata" && link.host_str() == Some("pair") { link.query() } else { link.fragment() }?;
+        let mut said: HashMap<String, String> = url::form_urlencoded::parse(said.as_bytes()).into_owned().collect();
         said.retain(|_, value| !value.is_empty());
         let host = Host {
             id: said.remove("id")?,

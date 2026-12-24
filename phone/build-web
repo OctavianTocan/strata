@@ -1,0 +1,23 @@
+#!/bin/sh
+# Builds the app for a browser into target/web.
+# Needs the Rust target wasm32-unknown-unknown.
+set -eu
+cd "$(dirname "$0")"
+out=${CARGO_TARGET_DIR:-$PWD/target}
+rm -rf "$out/web"
+mkdir -p "$out/web/build"
+
+# The tool which ties the program to the page has to be the very version the library was made for.
+version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+tool=$out/wasm-bindgen-$version
+[ -x "$tool/bin/wasm-bindgen" ] || cargo install --quiet --locked --version "$version" --root "$tool" wasm-bindgen-cli
+
+# Rune's own script lies in cargo's copy of the library.
+rune=$(cargo metadata --format-version 1 --locked | tr '"' '\n' | sed -n 's|/crates/rune/Cargo.toml$||p' | head -n 1)
+PATH="$tool/bin:$PATH" "$rune/scripts/web-build.sh" strata-phone --size --no-html --out "$out/web/build/new"
+
+# A browser keeps what it has already fetched, so each build lies in a folder of its own, named after what is in it.
+build=$(find "$out/web/build/new" -type f | LC_ALL=C sort | xargs -d '\n' cat | sha256sum | cut -c 1-16)
+mv "$out/web/build/new" "$out/web/build/$build"
+cp web/icon.svg web/app.webmanifest "$out/web/"
+sed "s|@BUILD@|$build|" web/index.html > "$out/web/index.html"

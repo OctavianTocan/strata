@@ -2,14 +2,16 @@
 
 use std::f32::consts::PI;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use rune::{Align, El, Icon, Tx, col, icon, row, text};
 
-use crate::base::{ask, base};
+use crate::base::base;
 use crate::feel::{Feel, Held, MOVE, MOVE_FAST, Press, badge, hold, pair, part, swap};
 use crate::icons;
 use crate::look::{self, Look, Tint, ago};
+use crate::meet::{self, HOW};
 use crate::record::Record;
 use crate::state::{Sheet, State};
 use crate::store::Host;
@@ -44,7 +46,7 @@ pub fn computers(s: &State, look: &'static Look, record: &Arc<Record>) -> El {
         .fill(look.card)
         .child(badge(Tint { back: look.pale, on: look.on_pale, line: look.pale }, icon(&icons::ADD, 20.0).color(look.on_pale)))
         .child(text("Add a computer").font(look::TITLE).color(look.ink))
-        .on_press(|_: &mut State, _: &mut Tx| ask("scan"));
+        .on_press(meet::add);
     col()
         .w_full()
         .px(16.0)
@@ -64,7 +66,7 @@ fn item(s: &State, look: &'static Look, record: &Record, host: &Host, (i, count)
     let (state, words, color) = if gone {
         ("gone", "Removed".to_string(), look.soft)
     } else if s.lines.refused.contains(&id) {
-        ("refused", "No longer knows this phone".into(), look.soft)
+        ("refused", format!("No longer knows this {}", HOW.place), look.soft)
     } else if s.lines.connected.contains(&id) {
         ("connected", "Connected".into(), look.primary)
     } else if host.seen == 0 {
