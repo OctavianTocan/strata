@@ -5,7 +5,7 @@
 use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, store::{Entry, Place, Store, Stretch, now}};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, SecondsFormat};
-use regex::Regex;
+use regex::{Captures, Regex};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::{
@@ -291,16 +291,38 @@ fn t3_ais(db: &Connection, thread: &str, e: &Entry) -> Result<String> {
 // ---- Reading messages ----
 
 /// Text that programs put into a conversation, not the person.
-pub(crate) static INSERTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+static INSERTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ["system-reminder", "command-[a-z]+", "local-command[a-z-]*", "task-notification", "environment_context", "user_instructions", "INSTRUCTIONS"]
         .iter()
         .map(|tag| Regex::new(&format!(r"(?s)<{tag}\b[^>]*>.*?</{tag}>")).unwrap())
         .collect()
 });
 
+/// T3 Code writes what a person quotes or attaches as a link that only it understands.
+static OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[([^\]\n]*)\]\((t3-[a-z]+://[^)\s]*)\)").unwrap());
+static GAPS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\n\s*\n[ \t]*").unwrap());
+
+/// What was really written: without what programs put in, and quotes as Markdown knows them.
+pub(crate) fn written(text: &str) -> String {
+    let text = INSERTED.iter().fold(text.to_string(), |text, tag| tag.replace_all(&text, "").into_owned());
+    let own = OWN.replace_all(&text, |found: &Captures| {
+        let address = url::Url::parse(&found[3]).ok();
+        let part = |name: &str| {
+            let mut parts = address.iter().flat_map(|address| address.query_pairs());
+            parts.find(|(key, _)| key == name).map(|(_, words)| words.trim().to_string()).unwrap_or_default()
+        };
+        match () {
+            // How many pictures there are is said on its own.
+            _ if &found[1] == "!" => String::new(),
+            _ if found[3].starts_with("t3-citation:") => format!("\n\n> {}\n\n{}\n\n", part("text").replace('\n', "\n> "), part("comment")),
+            _ => found[2].to_string(),
+        }
+    });
+    if own == text { own.trim().to_string() } else { GAPS.replace_all(own.trim(), "\n\n").into_owned() }
+}
+
 fn clean(text: &str) -> String {
-    let text = INSERTED.iter().fold(text.to_string(), |t, r| r.replace_all(&t, "").into_owned());
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    written(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) fn parts(content: &Value) -> String {

@@ -127,7 +127,7 @@ fn inside(s: &State, look: &'static Look, record: &Arc<Record>, sheet: &Sheet) -
             let glass = el().absolute(30.0, 14.0).inert().child(icon(&icons::SEARCH, 24.0).color(look.soft));
             let field = field(s, look, "Words from a message", (1, 1), false).pl(48.0).radius(26.0).fill(look.card);
             let words = el().w_full().px(16.0).pb(12.0).child(field).child(glass);
-            ("Conversation outline".into(), col().w_full().child(words).child(crate::chat::outline(s, look, key)))
+            ("Conversation outline".into(), col().w_full().child(words).child(crate::chat::outline(s, look, record, key)))
         }
         Sheet::Said(said) => ("Select text".into(), crate::chat::picking(look, said)),
         Sheet::Steps(key, i) => {

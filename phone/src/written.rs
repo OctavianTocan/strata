@@ -112,7 +112,33 @@ fn linked(line: El, links: Vec<Link>) -> El {
 }
 
 /// Words as somebody typed them.
-pub fn typed(said: &str, font: TextStyle, color: Color, marks: &Marks) -> El {
+pub fn typed(look: &Look, said: &str, marks: &Marks, most: f32) -> (El, f32) {
+    let mut wide = 0.0f32;
+    let all = runs(said).into_iter().map(|(quote, words)| {
+        let (font, color, inset) = if quote { (look::BODY, look.said(), 13.0) } else { (look::SAID, look.ink, 0.0) };
+        wide = wide.max(measure(&words, &[], font, Some(most - inset)).0.ceil() + inset + 1.0);
+        let line = quote.then(|| el().w(3.0).self_stretch().radius(1.5).fill(look.ink.alpha(0.18)));
+        row().w_full().gap(10.0).children(line).child(tapped(&words, font, color, marks).grow(1.0).shrink().min_w(0.0).wrap())
+    });
+    let all: Vec<_> = all.collect();
+    (col().w_full().gap(8.0).children(all), wide)
+}
+
+/// Quoted lines and the person's own, each run of them together.
+pub fn runs(said: &str) -> Vec<(bool, String)> {
+    let mut all: Vec<(bool, String)> = Vec::new();
+    for line in said.lines() {
+        let quoted = line.strip_prefix('>');
+        let words = quoted.map_or(line, |words| words.strip_prefix(' ').unwrap_or(words));
+        match all.last_mut() {
+            Some((quote, run)) if *quote == quoted.is_some() => *run = format!("{run}\n{words}"),
+            _ => all.push((quoted.is_some(), words.to_string())),
+        }
+    }
+    all.into_iter().map(|(quote, run)| (quote, run.trim().to_string())).filter(|(_, run)| !run.is_empty()).collect()
+}
+
+fn tapped(said: &str, font: TextStyle, color: Color, marks: &Marks) -> El {
     let at = addresses(said);
     let mut spans: Vec<_> = at.iter().map(|at| Span::new(at.start, at.end).underline(color.alpha(0.5))).collect();
     spans.extend(marks.on(said));

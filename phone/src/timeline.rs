@@ -408,8 +408,10 @@ pub fn origin(s: &State, look: &'static Look, record: &Arc<Record>, entry: &Arc<
             .child(text("Open chat").font(look::LABEL_LARGE).color(look.ink).nowrap())
             .on_press(move |s: &mut State, _: &mut Tx| s.read(&entry))
     });
-    let words = text(place).font(look::LABEL).color(look.soft).wrap().grow(1.0).shrink().min_w(0.0);
-    row().w_full().min_h(20.0).center_y().gap(6.0).children(computer).child(words).children(chat)
+    let words = text(place).font(look::LABEL).color(look.soft).wrap().shrink().min_w(0.0);
+    let whose = row().min_h(20.0).center_y().gap(6.0).children(computer).child(words);
+    // The button takes a line of its own where there's little room.
+    row().w_full().flex_wrap().center_y().gaps(8.0, 14.0).child(whose).children(chat)
 }
 
 /// Who did it on which computer, and how long it took: "Codex on Linux, 18 min".

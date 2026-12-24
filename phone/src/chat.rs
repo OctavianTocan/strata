@@ -11,11 +11,11 @@ use crate::base::base;
 use crate::feel::{Feel, label, loader, quiet, round, swift};
 use crate::frame::{LOOSE, Room, beneath, blank, layer, sheet};
 use crate::icons;
-use crate::look::{self, Look};
+use crate::look::{self, Ai, Look};
 use crate::record::Record;
 use crate::state::{Detail, Page, RISE, Sheet, State};
 use crate::store::Entry;
-use crate::written::{Marks, boxed, places, plain, typed, written};
+use crate::written::{Marks, boxed, places, plain, runs, typed, written};
 
 pub const LIST: &str = "chat";
 const UNREAD: &str = "This chat can't be read right now.";
@@ -376,13 +376,13 @@ pub fn reader(s: &State, look: &'static Look, room: Room, record: &Record, id: &
     });
     let named = |name: &str| {
         let name = text(name).font(look::SHEET).color(look.ink).nowrap().truncate();
-        el().pin(Some(room.side + 56.0), Some(room.top + 16.0), Some(room.side + 56.0), None).child(name)
+        el().key("name").pin(Some(room.side + 56.0), Some(room.top + 16.0), Some(room.side + 56.0), None).child(name).transition(Transition::opacity()).transition_motion(swift(0.2), swift(0.15))
     };
     let page = layer().fill(look.ground).clip_rounded(LOOSE).child(beneath(look, room));
     let chat = match s.chats.get(key) {
         Some(Heard::Here(chat)) => chat,
         Some(Heard::Not(why)) => return Some(page.child(blank(look, room, quiet(*why, look).wrap())).child(named(&entry.title)).child(back)),
-        _ => return Some(page.child(blank(look, room, loader(s, look, 48.0))).child(named(&entry.title)).child(back)),
+        _ => return Some(page.child(blank(look, room, loader(s, look, 48.0))).child(back)),
     };
     let down = s.reader.below.then(|| {
         round(s, look, "down", "To the end", &icons::ARROW_DOWNWARD, false)
@@ -598,9 +598,11 @@ fn messages(look: &'static Look, room: Room, chat: &Arc<Chat>, start: i64) -> El
 }
 
 /// What was asked and answered, one card each, to jump to.
-pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
+pub fn outline(s: &State, look: &'static Look, record: &Record, key: &str) -> El {
     use crate::look::Dated as _;
     let Some(Heard::Here(chat)) = s.chats.get(key) else { return el() };
+    let ai = record.steps.iter().find(|entry| of(entry) == Some(key)).and_then(|entry| look.ais(entry).into_iter().next());
+    let ai = ai.unwrap_or(Ai { name: "Answer".into(), logo: &icons::FORUM, color: look.soft });
     let words = s.words.text.trim().to_lowercase();
     let has = |said: &str| !places(said, &words).is_empty();
     let shown = |i: &usize| match &chat.rows[*i] {
@@ -614,9 +616,9 @@ pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
     let (all, many) = (chat.clone(), shown.len());
     let part = move |_: &State, n: usize| {
         let i = shown[n];
-        let (who, picture, at, said, lines) = match &all.rows[i] {
-            Row::Person { at, text, .. } => ("You", &icons::PERSON, *at, text.clone(), 1),
-            Row::Ai { at, text } => ("Answer", &icons::FORUM, *at, plain(text), 2),
+        let (who, picture, color, at, said, lines) = match &all.rows[i] {
+            Row::Person { at, text, .. } => ("You", &icons::PERSON, look.soft, *at, own(text), 1),
+            Row::Ai { at, text } => (&*ai.name, ai.logo, ai.color, *at, plain(text), 2),
             _ => return el(),
         };
         let said = said.split_whitespace().take(40).collect::<Vec<_>>().join(" ");
@@ -640,7 +642,7 @@ pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
             .corners(crate::feel::part(n, many, 20.0))
             .fill(look.card)
             .ink(look.ink, 76.0)
-            .child(el().size(28.0, 28.0).center().radius(14.0).fill(look.fill).child(icon(picture, 18.0).color(look.soft)))
+            .child(el().size(28.0, 28.0).center().radius(14.0).fill(look.fill).child(icon(picture, 18.0).color(color)))
             .child(words)
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.shut(tx);
@@ -650,6 +652,13 @@ pub fn outline(s: &State, look: &'static Look, key: &str) -> El {
     col().w_full().px(16.0).pb(24.0).virtual_rows::<State>(many, 78.0, |_: &State, n: usize| format!("part {n}").into(), part).growth(GrowthSpec::default())
 }
 
+/// What somebody wrote themselves, or what they quoted when there's nothing else.
+fn own(said: &str) -> String {
+    let (quotes, own): (Vec<_>, Vec<_>) = runs(said).into_iter().partition(|(quote, _)| *quote);
+    let all = if own.is_empty() { quotes } else { own };
+    all.into_iter().map(|(_, words)| words).collect::<Vec<_>>().join(" ")
+}
+
 /// One message, or the line for what was done between two of them.
 fn message(s: &State, look: &'static Look, room: Room, chat: &Chat, i: usize) -> El {
     let marks = s.reader.marks(i);
@@ -657,8 +666,8 @@ fn message(s: &State, look: &'static Look, room: Room, chat: &Chat, i: usize) ->
     match &chat.rows[i] {
         Row::Person { text: said, pictures, .. } => {
             let most = room.width - 2.0 * room.side - 76.0;
-            let wide = measure(said, &[], look::SAID, Some(most)).0.ceil() + 33.0;
-            let bubble = col().w(wide).px(16.0).py(12.0).radius(24.0).fill(look.pale).child(typed(said, look::SAID, look.ink, &marks).w_full().wrap());
+            let (words, wide) = typed(look, said, &marks, most);
+            let bubble = col().w(wide + 32.0).px(16.0).py(12.0).radius(24.0).fill(look.pale).child(words);
             let with = (*pictures > 0).then(|| label(if *pictures == 1 { "1 picture".to_string() } else { format!("{pictures} pictures") }, look));
             all.items_end().gap(6.0).pt(18.0).pb(10.0).child(bubble).children(with)
         }

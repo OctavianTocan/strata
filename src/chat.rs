@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
-use crate::conversations::{INSERTED, lines, parts, seconds, t3_database};
+use crate::conversations::{lines, parts, seconds, t3_database, written};
 use crate::store::{Store, Stretch};
 
 /// How long one text may be at most.
@@ -44,8 +44,7 @@ fn cut(text: &str) -> String {
 }
 
 fn said(kind: &str, at: i64, text: &str, pictures: usize) -> Option<Value> {
-    let text = INSERTED.iter().fold(text.to_string(), |text, tag| tag.replace_all(&text, "").into_owned());
-    let text = cut(text.trim());
+    let text = cut(&written(text));
     (!text.is_empty() || pictures > 0).then(|| json!({ "kind": kind, "at": at, "text": text, "pictures": pictures }))
 }
 
