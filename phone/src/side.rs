@@ -357,6 +357,11 @@ impl State {
         self.glide.back.snap(1.0 - BACK * part);
     }
 
+    /// It gives way a little while a finger is going back.
+    pub fn lean(&self, part: f32) {
+        self.lay(1.0 - 0.2 * part);
+    }
+
     /// A finger takes the sidebar along.
     pub fn pull(&mut self, drag: &Drag, tx: &mut Tx) {
         let along = drag.dx / wide(self.width.get());

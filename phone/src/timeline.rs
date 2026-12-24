@@ -257,7 +257,7 @@ fn whole(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piece
         head = head.child(text(piece.now.clone()).font(look::BODY).color(look.said()).wrap().pt(8.0));
     }
     if single {
-        head = head.child(quiet(place(look, record, &piece.steps[0]), look).wrap().pt(8.0));
+        head = head.child(origin(s, look, record, &piece.steps[0], false).pt(8.0));
     } else {
         head = head.pb(4.0).child(stem(look, MIDDLE - 8.0 + 14.0));
     }
@@ -386,7 +386,7 @@ pub fn step(s: &State, look: &'static Look, record: &Arc<Record>, step: &Move, a
 }
 
 /// Where an entry comes from, and the way to the chat it was made from.
-fn origin(s: &State, look: &'static Look, record: &Arc<Record>, entry: &Arc<Entry>, several: bool) -> El {
+pub fn origin(s: &State, look: &'static Look, record: &Arc<Record>, entry: &Arc<Entry>, several: bool) -> El {
     let place = place(look, record, entry);
     let place = if several { about([&span(entry.start, entry.end), &place]) } else { place };
     let computer = (!record.computer(&entry.host).is_empty()).then(|| {

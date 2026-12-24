@@ -1,9 +1,10 @@
 //! What an AI has written, with its headings, lists, boxes of code and tables.
 
 use std::cell::Cell;
+use std::ops::Range;
 
 use rune::text::measure;
-use rune::{Color, El, Span, TextStyle, Tx, col, el, icon, rich, row, text};
+use rune::{Color, El, Link, Span, TextStyle, Tx, col, el, icon, rich, row, text};
 use rune_markdown::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::feel::Feel;
@@ -83,14 +84,57 @@ struct Words {
     spans: Vec<Span>,
     bold: usize,
     slant: usize,
-    link: bool,
+    link: Option<String>,
+    links: Vec<Link>,
+}
+
+/// The web addresses written out in a text.
+fn addresses(said: &str) -> Vec<Range<usize>> {
+    let starts = said.match_indices("http").map(|(i, _)| i).filter(|i| web(&said[*i..]));
+    let whole = starts.map(|i| {
+        let rest = &said[i..];
+        let end = rest.find(|c: char| c.is_whitespace() || "<>\"`".contains(c)).unwrap_or(rest.len());
+        i..i + rest[..end].trim_end_matches(|c| ".,;:!?)]'*".contains(c)).len()
+    });
+    whole.collect()
+}
+
+fn web(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
+}
+
+/// Its addresses open in the browser.
+fn linked(line: El, links: Vec<Link>) -> El {
+    if links.is_empty() {
+        return line;
+    }
+    links.into_iter().fold(line, El::link).on_link(|_: &mut State, to: &str, tx: &mut Tx| _ = tx.open_url(to))
+}
+
+/// Words as somebody typed them.
+pub fn typed(said: &str, font: TextStyle, color: Color, marks: &Marks) -> El {
+    let at = addresses(said);
+    let mut spans: Vec<_> = at.iter().map(|at| Span::new(at.start, at.end).underline(color.alpha(0.5))).collect();
+    spans.extend(marks.on(said));
+    linked(rich(said, spans).font(font).color(color), at.into_iter().map(|at| Link::new(at.clone(), &said[at])).collect())
 }
 
 impl Words {
     fn put(&mut self, look: &Look, said: &str, code: bool) {
         let start = self.text.len();
         self.text.push_str(said);
-        if !code && !self.link && self.bold + self.slant == 0 {
+        let to_there = |span: Span| span.color(look.primary).underline(look.primary.alpha(0.4));
+        if let Some(to) = &self.link {
+            if web(to) {
+                self.links.push(Link::new(start..self.text.len(), to));
+            }
+        } else if !code {
+            for at in addresses(said) {
+                self.spans.push(to_there(Span::new(start + at.start, start + at.end)));
+                self.links.push(Link::new(start + at.start..start + at.end, &said[at]));
+            }
+        }
+        if !code && self.link.is_none() && self.bold + self.slant == 0 {
             return;
         }
         let mut span = Span::new(start, self.text.len());
@@ -100,8 +144,8 @@ impl Words {
         if self.slant > 0 {
             span = span.italic();
         }
-        if self.link {
-            span = span.color(look.primary).underline(look.primary.alpha(0.4));
+        if self.link.is_some() {
+            span = to_there(span);
         }
         if code {
             span = span.mono().size(15.0).color(look.tertiary).bg(look.fill, 2.0);
@@ -120,8 +164,8 @@ impl Words {
             Event::End(TagEnd::Strong) => self.bold -= 1,
             Event::Start(Tag::Emphasis) => self.slant += 1,
             Event::End(TagEnd::Emphasis) => self.slant -= 1,
-            Event::Start(Tag::Link { .. }) => self.link = true,
-            Event::End(TagEnd::Link) => self.link = false,
+            Event::Start(Tag::Link { dest_url, .. }) => self.link = Some(dest_url.to_string()),
+            Event::End(TagEnd::Link) => self.link = None,
             Event::Start(Tag::Image { .. } | Tag::Strikethrough) | Event::End(TagEnd::Image | TagEnd::Strikethrough) => {}
             _ => return false,
         }
@@ -132,7 +176,7 @@ impl Words {
     fn lay(&mut self, marks: &Marks, font: TextStyle, color: Color) -> Option<El> {
         let mut line = std::mem::take(self);
         line.spans.extend(marks.on(&line.text));
-        (!line.text.trim().is_empty()).then(|| rich(line.text, line.spans).font(font).color(color).w_full().wrap())
+        (!line.text.trim().is_empty()).then(|| linked(rich(line.text, line.spans).font(font).color(color).w_full().wrap(), line.links))
     }
 }
 

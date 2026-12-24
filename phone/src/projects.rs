@@ -16,7 +16,7 @@ use crate::shapes::shape;
 use crate::search::{Order, Sieve};
 use crate::state::{HOME, PROJECTS, Page, Sheet, State};
 use crate::store::{Label, Place, Wanted};
-use crate::timeline::{LINE, at, branch, brief, differs, logos, more, place, stem, step};
+use crate::timeline::{LINE, at, branch, brief, differs, logos, more, origin, stem, step};
 
 /// Where the words beside the line begin. The mark stands so that the line comes out of its middle.
 const START: f32 = 58.0;
@@ -345,7 +345,7 @@ fn inside(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piec
         all = all.child(text(piece.now.clone()).font(look::BODY).color(look.said()).wrap().pb(4.0));
     }
     if piece.single() {
-        return all.child(text(place(look, record, &piece.steps[0])).font(look::LABEL).color(look.soft).wrap());
+        return all.child(origin(s, look, record, &piece.steps[0], false));
     }
     let who = differs(look, piece);
     let moves: Vec<_> = piece.moves.iter().take(5).map(|one| (one, who)).collect();

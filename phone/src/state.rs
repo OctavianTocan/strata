@@ -402,6 +402,11 @@ impl State {
     }
 
     /// Goes back by one step. False when there is nothing to go back to.
+    /// Whether Back has something to close before the app is left.
+    pub fn closes(&self) -> bool {
+        self.sheet.is_some() || self.menu || self.detail.is_some() || self.days.here() || self.side.here() || self.search.is_some() || self.tab != HOME || !self.pile.is_empty() || !self.picked.is_empty()
+    }
+
     pub fn back(&mut self, tx: &mut Tx) -> bool {
         if self.sheet.is_none() && self.reader.shut() {
             return true;

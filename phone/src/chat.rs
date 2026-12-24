@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 use crate::base::base;
 use crate::feel::{Feel, label, loader, quiet, round, swift};
-use crate::frame::{LOOSE, Room, beneath, layer, sheet};
+use crate::frame::{LOOSE, Room, beneath, blank, layer, sheet};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::record::Record;
 use crate::state::{Detail, Page, RISE, Sheet, State};
 use crate::store::Entry;
-use crate::written::{Marks, boxed, places, plain, written};
+use crate::written::{Marks, boxed, places, plain, typed, written};
 
 pub const LIST: &str = "chat";
 const UNREAD: &str = "This chat can't be read right now.";
@@ -118,7 +118,7 @@ pub fn heard<T>(said: Result<T, &'static str>) -> Heard<T> {
 impl Step {
     fn read(v: &Value) -> Self {
         let word = |key: &str| v[key].as_str().unwrap_or_default().to_string();
-        Self { id: word("id"), kind: word("kind"), title: word("title"), bad: v["bad"] == true }
+        Self { id: word("id"), kind: word("kind"), title: word("title").replace('`', ""), bad: v["bad"] == true }
     }
 
     fn name(&self) -> String {
@@ -381,8 +381,8 @@ pub fn reader(s: &State, look: &'static Look, room: Room, record: &Record, id: &
     let page = layer().fill(look.ground).clip_rounded(LOOSE).child(beneath(look, room));
     let chat = match s.chats.get(key) {
         Some(Heard::Here(chat)) => chat,
-        Some(Heard::Not(why)) => return Some(page.child(layer().center().px(48.0).child(quiet(*why, look).wrap())).child(named(&entry.title)).child(back)),
-        _ => return Some(page.child(layer().center().child(loader(s, look, 48.0))).child(named(&entry.title)).child(back)),
+        Some(Heard::Not(why)) => return Some(page.child(blank(look, room, quiet(*why, look).wrap())).child(named(&entry.title)).child(back)),
+        _ => return Some(page.child(blank(look, room, loader(s, look, 48.0))).child(named(&entry.title)).child(back)),
     };
     let down = s.reader.below.then(|| {
         round(s, look, "down", "To the end", &icons::ARROW_DOWNWARD, false)
@@ -658,7 +658,7 @@ fn message(s: &State, look: &'static Look, room: Room, chat: &Chat, i: usize) ->
         Row::Person { text: said, pictures, .. } => {
             let most = room.width - 2.0 * room.side - 76.0;
             let wide = measure(said, &[], look::SAID, Some(most)).0.ceil() + 33.0;
-            let bubble = col().w(wide).px(16.0).py(12.0).radius(24.0).fill(look.pale).child(rich(said.as_str(), marks.on(said)).font(look::SAID).color(look.ink).w_full().wrap());
+            let bubble = col().w(wide).px(16.0).py(12.0).radius(24.0).fill(look.pale).child(typed(said, look::SAID, look.ink, &marks).w_full().wrap());
             let with = (*pictures > 0).then(|| label(if *pictures == 1 { "1 picture".to_string() } else { format!("{pictures} pictures") }, look));
             all.items_end().gap(6.0).pt(18.0).pb(10.0).child(bubble).children(with)
         }

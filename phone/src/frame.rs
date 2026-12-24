@@ -80,7 +80,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let home = !empty && s.tab == HOME && s.pile.is_empty() && s.search.is_none() && sheet.is_none() && s.side != Shelf::Open;
     let ground = ground.child(behind(s, look)).child(pages).children(side(s, look, room, cx.keyboard_inset(), record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
-    if home { ground.on_edge_drag(SwipeEdge::Left, room.width, |s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)) } else { ground }
+    let ground = if home { ground.on_edge_drag(SwipeEdge::Left, room.width, |s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)) } else { ground };
+    // Android asks only while something here answers. Otherwise Back leaves the app.
+    if s.closes() { ground.on_back_gesture(back) } else { ground }
+}
+
+/// Back, for everything that isn't a page: those follow the finger themselves.
+fn back(s: &mut State, event: BackGestureEvent, tx: &mut Tx) -> bool {
+    let side = s.sheet.is_none() && s.seek.is_none() && s.side == Shelf::Open;
+    match event {
+        BackGestureEvent::Progressed { progress, .. } if side => s.lean(progress),
+        BackGestureEvent::Cancelled if side => s.shelve(true, tx),
+        BackGestureEvent::Committed => _ = s.back(tx),
+        _ => {}
+    }
+    true
 }
 
 /// Everything that covers a page darkens it.
@@ -151,6 +165,11 @@ pub fn sheet(look: &Look, room: Room, tall: f32, content: El) -> El {
         .clip_corners([ROUND, ROUND, 0.0, 0.0])
         .child(el().h(RISE + tall))
         .child(col().w_full().min_h(room.height - top).corners([ROUND, ROUND, 0.0, 0.0]).fill(look.panel).pb(room.foot()).child(content))
+}
+
+/// The same white sheet with one thing in the middle of it.
+pub fn blank(look: &Look, room: Room, content: El) -> El {
+    el().pin(Some(0.0), Some(room.top + SHEET), Some(0.0), Some(0.0)).corners([ROUND, ROUND, 0.0, 0.0]).fill(look.panel).center().px(48.0).pb(room.foot()).child(content)
 }
 
 /// What shows when a list is pulled over its end.
