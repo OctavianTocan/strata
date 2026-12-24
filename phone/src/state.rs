@@ -408,6 +408,8 @@ impl State {
     }
 
     pub fn back(&mut self, tx: &mut Tx) -> bool {
+        // Rune lets what no finger started jump to its place, and the Back button is no finger.
+        tx.animated();
         if self.sheet.is_none() && self.reader.shut() {
             return true;
         }
@@ -509,6 +511,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.haptic(Haptic::Notify(HapticOutcome::Success));
         act(s, tx);
         new = true;
+    }
+    if new {
+        // What time or a computer brings moves like what a finger starts.
+        tx.animated();
     }
     new
 }

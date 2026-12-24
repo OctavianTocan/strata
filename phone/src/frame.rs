@@ -91,7 +91,7 @@ fn back(s: &mut State, event: BackGestureEvent, tx: &mut Tx) -> bool {
     match event {
         BackGestureEvent::Progressed { progress, .. } if side => s.lean(progress),
         BackGestureEvent::Cancelled if side => s.shelve(true, tx),
-        BackGestureEvent::Committed => _ = s.back(tx),
+        BackGestureEvent::Committed => drop(s.back(tx)),
         _ => {}
     }
     true
@@ -245,9 +245,7 @@ fn leafed(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: u
                         leaf.held = false;
                         leaf.pull.set([0.0, 0.0]);
                     }
-                    BackGestureEvent::Committed => {
-                        s.back(tx);
-                    }
+                    BackGestureEvent::Committed => drop(s.back(tx)),
                 }
                 true
             }),
@@ -295,7 +293,8 @@ fn plain(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: us
 
 /// What floats over the foot of every page.
 fn foot(s: &State, look: &'static Look, room: Room, record: &Arc<Record>) -> El {
-    let mut all = layer();
+    // It stays the same one, whatever pages come and go beneath it.
+    let mut all = layer().key("foot");
     // Android's three buttons stand over the page, and stay readable there.
     if room.below >= 40.0 {
         let clear = look.panel.alpha(0.0);

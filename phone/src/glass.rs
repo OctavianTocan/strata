@@ -87,7 +87,9 @@ fn edge(p: vec2f) -> f32 {
     let t = clamp(1.0 + d / (u.more.y * s), 0.0, 1.0);
     let bend = u.more.z * u.more.y * s * (1.0 - sqrt(max(1.0 - t * t, 0.0)));
     let q = at.xy + u.view.xy + out * bend;
-    var c = picture((q - u.map.xy) / 8.0).rgb;
+    let seen = picture((q - u.map.xy) / 8.0);
+    // Where nothing is painted yet lies the page itself.
+    var c = seen.rgb + mix(vec3f(0.992, 0.988, 0.976), vec3f(0.106, 0.106, 0.094), dark) * (1.0 - clamp(seen.a, 0.0, 1.0));
     let grey = dot(c, vec3f(0.299, 0.587, 0.114));
     c = max(mix(vec3f(grey), c, 1.35), vec3f(0.0));
     let down = clamp(p.y / u.rect.w + 0.5, 0.0, 1.0);
