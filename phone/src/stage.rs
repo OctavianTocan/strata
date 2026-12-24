@@ -85,6 +85,12 @@ pub fn next(s: &mut State, tx: &mut Tx) -> bool {
         }
         "end" => tx.scroll_to_bottom(crate::chat::LIST),
         "open" => s.turn(&pieces[number].line),
+        "twig" => {
+            // The pieces of work on a project's page.
+            if let Some(piece) = record.pieces.iter().filter(|piece| piece.project.as_ref().is_some_and(|of| of.key == project)).nth(number) {
+                s.turn(&format!("p{}", piece.id));
+            }
+        }
         "pick" => s.pick(&project, tx),
         "search" => s.look_for(true),
         "find" => s.search = Some(TextEdit::new(["re", "app", "the", "fix"][number % 4])),
@@ -95,6 +101,7 @@ pub fn next(s: &mut State, tx: &mut Tx) -> bool {
         "scroll" => tx.scroll_to(if s.side == Shelf::Open { LIST } else { LISTS[s.tab] }, 0.0, number as f32),
         _ => log::warn!("nothing is called {what}"),
     }
+    tx.animated();
     tx.wake_after(Duration::from_millis(500));
     true
 }

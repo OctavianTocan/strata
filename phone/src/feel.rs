@@ -3,7 +3,7 @@
 use std::f32::consts::FRAC_PI_2;
 use std::time::{Duration, Instant};
 
-use rune::{Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
+use rune::{GrowthSpec, Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
 
 use crate::glass::{GLASS, REACH};
 use crate::look::{self, Kind, Look, Tint};
@@ -13,6 +13,11 @@ use crate::state::State;
 /// Fades and colours: quick to start, slow to settle.
 pub fn swift(seconds: f32) -> Anim {
     Anim::new(Curve::tween(seconds, Easing::cubic(0.22, 1.0, 0.36, 1.0)))
+}
+
+/// Rows that open and shut in place, with everything below them moving along.
+pub fn folds() -> GrowthSpec {
+    GrowthSpec { spring: MOVE, ..GrowthSpec::default() }
 }
 
 /// Material's springs for what moves.

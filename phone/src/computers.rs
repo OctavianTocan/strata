@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rune::{Align, El, Icon, Tx, col, icon, row, text};
 
 use crate::base::{ask, base};
-use crate::feel::{Held, MOVE, MOVE_FAST, Press, badge, hold, pair, part, swap};
+use crate::feel::{Feel, Held, MOVE, MOVE_FAST, Press, badge, hold, pair, part, swap};
 use crate::icons;
 use crate::look::{self, Look, Tint, ago};
 use crate::record::Record;
@@ -94,6 +94,7 @@ fn item(s: &State, look: &'static Look, record: &Record, host: &Host, (i, count)
         // A long name may break after each of its hyphens.
         .child(pair(text(name.replace('-', "-\u{200b}")).font(look::TITLE).color(look.ink).wrap(), Some(below)))
         .child(trail);
+    let on = s.touch.on(&line);
     if !gone {
         let line = line.clone();
         head = head.touched(line.clone()).role("button").label(format!("{name}, show more")).expanded(open).on_press(move |s: &mut State, _: &mut Tx| {
@@ -126,13 +127,13 @@ fn item(s: &State, look: &'static Look, record: &Record, host: &Host, (i, count)
         tx.wake_after(BACK);
     });
     let more = col().w_full().px(14.0).pb(14.0).gap(8.0).child(change).child(remove);
+    let edge = part(i, count, 20.0);
     col()
         .key(host.id.clone())
         .w_full()
-        .corners(part(i, count, 20.0))
-        .clip_corners(part(i, count, 20.0))
+        .corners(edge)
         .fill(look.card)
-        .child(head)
+        .child(head.ink(look.ink, 64.0).corners(if on { [20.0; 4] } else if open { [edge[0], edge[1], 0.0, 0.0] } else { edge }))
         .child(col().w_full().child(more).animated_height_auto(open, MOVE))
 }
 

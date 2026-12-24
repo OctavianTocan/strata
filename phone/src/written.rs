@@ -116,12 +116,17 @@ pub fn typed(look: &Look, said: &str, marks: &Marks, most: f32) -> (El, f32) {
     let mut wide = 0.0f32;
     let all = runs(said).into_iter().map(|(quote, words)| {
         let (font, color, inset) = if quote { (look::BODY, look.said(), 13.0) } else { (look::SAID, look.ink, 0.0) };
-        wide = wide.max(measure(&words, &[], font, Some(most - inset)).0.ceil() + inset + 1.0);
+        // The paragraphs of a quote stand closer together than two quotes do.
+        let parts: Vec<_> = if quote { words.split("\n\n").map(str::trim).filter(|part| !part.is_empty()).collect() } else { vec![&*words] };
+        for part in &parts {
+            wide = wide.max(measure(part, &[], font, Some(most - inset)).0.ceil() + inset + 1.0);
+        }
         let line = quote.then(|| el().w(3.0).self_stretch().radius(1.5).fill(look.ink.alpha(0.18)));
-        row().w_full().gap(10.0).children(line).child(tapped(&words, font, color, marks).grow(1.0).shrink().min_w(0.0).wrap())
+        let parts = parts.into_iter().map(|part| tapped(part, font, color, marks).w_full().wrap());
+        row().w_full().gap(10.0).children(line).child(col().grow(1.0).shrink().min_w(0.0).gap(6.0).children(parts))
     });
     let all: Vec<_> = all.collect();
-    (col().w_full().gap(8.0).children(all), wide)
+    (col().w_full().gap(12.0).children(all), wide)
 }
 
 /// Quoted lines and the person's own, each run of them together.

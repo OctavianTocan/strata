@@ -222,11 +222,13 @@ pub struct Head {
     pub place: Live<[f32; 2]>,
     pub size: Live<f32>,
     pub seen: Live<f32>,
+    /// How far the white sheet of its page has risen.
+    pub sheet: Live<[f32; 2]>,
 }
 
 impl Default for Head {
     fn default() -> Self {
-        Self { up: Cell::new(0.0), tall: Cell::new(0.0), place: Live::new([0.0, 0.0]), size: Live::new(1.0), seen: Live::new(1.0) }
+        Self { up: Cell::new(0.0), tall: Cell::new(0.0), place: Live::new([0.0, 0.0]), size: Live::new(1.0), seen: Live::new(1.0), sheet: Live::new([0.0, 0.0]) }
     }
 }
 
@@ -238,7 +240,9 @@ pub const SMALL: f32 = 0.6;
 impl Head {
     /// Its page was scrolled. `off`: how far the page lies to the side, in pages.
     pub fn rise(&self, offset: f32, off: f32) {
-        let up = (offset / (RISE + self.tall.get())).clamp(0.0, 1.0);
+        let far = RISE + self.tall.get();
+        self.sheet.set([0.0, -offset.min(far)]);
+        let up = (offset / far).clamp(0.0, 1.0);
         if self.up.replace(up) != up {
             self.lay(off);
         }

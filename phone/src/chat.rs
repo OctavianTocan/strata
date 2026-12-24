@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::base::base;
 use crate::feel::{Feel, label, loader, quiet, round, swift};
-use crate::frame::{LOOSE, Room, beneath, blank, layer, sheet};
+use crate::frame::{LOOSE, Room, blank, column, flat, layer, paper, rim};
 use crate::icons;
 use crate::look::{self, Ai, Look};
 use crate::record::Record;
@@ -378,7 +378,7 @@ pub fn reader(s: &State, look: &'static Look, room: Room, record: &Record, id: &
         let name = text(name).font(look::SHEET).color(look.ink).nowrap().truncate();
         el().key("name").pin(Some(room.side + 56.0), Some(room.top + 16.0), Some(room.side + 56.0), None).child(name).transition(Transition::opacity()).transition_motion(swift(0.2), swift(0.15))
     };
-    let page = layer().fill(look.ground).clip_rounded(LOOSE).child(beneath(look, room));
+    let page = paper(look, room);
     let chat = match s.chats.get(key) {
         Some(Heard::Here(chat)) => chat,
         Some(Heard::Not(why)) => return Some(page.child(blank(look, room, quiet(*why, look).wrap())).child(named(&entry.title)).child(back)),
@@ -392,7 +392,7 @@ pub fn reader(s: &State, look: &'static Look, room: Room, record: &Record, id: &
             .on_press(|_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(LIST))
     });
     let card = s.reader.held.and_then(|(i, y)| held(look, room, chat, i, y));
-    let page = page.child(messages(look, room, chat, entry.start)).children(down).child(back).children(card.into_iter().flatten());
+    let page = page.child(flat(look, room, LOOSE)).child(messages(look, room, chat, entry.start)).children(rim(look, room)).children(down).child(back).children(card.into_iter().flatten());
     if let Some(find) = &s.reader.find {
         return Some(page.child(field(look, room, find)));
     }
@@ -580,7 +580,7 @@ fn messages(look: &'static Look, room: Room, chat: &Arc<Chat>, start: i64) -> El
             seen.below |= more;
             seen.up || more
         });
-    sheet(look, room, -RISE, rows)
+    column(room, 0.0, rows)
         .key(LIST)
         .on_mount(move |_: &mut State, tx: &mut Tx| tx.scroll_key_to(format!("message {first}"), 0.0))
         .on_scroll_offset_state(|s: &mut State, at: ScrollPos, tx: &mut Tx| {

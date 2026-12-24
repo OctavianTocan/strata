@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use rune::{El, GrowthSpec, Shape, Span, Transition, Tx, col, el, icon, rich, row, text};
 
 use crate::computers::face;
-use crate::feel::{Feel, MOVE, Press, about, mark, quiet};
+use crate::feel::{FADE, FADE_FAST, Feel, MOVE, Press, about, folds, mark, quiet};
 use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Dated, Look, duration, span};
@@ -26,6 +26,9 @@ const CLOSED: f32 = 34.0;
 const OPEN: f32 = 69.0;
 /// How far from the corner of an open piece of work the middle of its icon is, which is also the middle of its first line.
 const MIDDLE: f32 = 35.0;
+/// The room above and below an open card, and under its last line.
+const GAP: f32 = 6.0;
+const FOOT: f32 = 13.0;
 /// How far below the top of a step the line from the icon bends towards it.
 const BEND: f32 = 22.0;
 /// The line stands this far left of the text.
@@ -107,9 +110,9 @@ fn month(look: &Look, first: NaiveDate) -> El {
 }
 
 fn day(s: &State, look: &'static Look, record: &Arc<Record>, date: NaiveDate, day: Option<&Day>) -> El {
-    let mut works = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(2.0).min_h(62.0 + ROOM).pb(ROOM);
+    let mut works = col().key("works").grow(1.0).flex_basis(0.0).min_w(0.0).gap(2.0).min_h(62.0 + ROOM).pb(ROOM).growth(folds());
     match day {
-        None => works = works.child(text("Nothing yet today.").font(look::BODY_LARGE).color(look.soft).pt(18.0)),
+        None => works = works.child(text("Nothing yet today.").key("nothing").font(look::BODY_LARGE).color(look.soft).pt(18.0)),
         Some(day) => {
             let now = s.current().map(|piece| piece.line.as_str());
             let (going, done): (Vec<_>, Vec<_>) = day.pieces.iter().partition(|piece| Some(piece.line.as_str()) == now);
@@ -157,31 +160,51 @@ pub fn work(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Pi
     let open = s.open.contains(&id) != now;
     let kind = look.piece(piece);
     let drawn = shape(piece.project.as_ref().map(|project| project.number));
-    let (left, top) = if open { (MIDDLE - 21.0, MIDDLE - 21.0) } else { (8.0 + 12.0 - 21.0, 18.0 - 21.0) };
+    // Both texts travel together from the place of the closed one to the place of the open one.
+    let way = (OPEN - CLOSED, GAP + MIDDLE - 14.0 - 6.0);
+    let words = if open {
+        whole(s, look, record, piece, now).key("whole").transition(faded(-way.0, -way.1))
+    } else {
+        brief(look, piece, span(piece.start, piece.end)).key("brief").transition(faded(way.0, way.1))
+    };
     let card = el()
         .touched(format!("work {}", piece.line))
         .role("button")
         .label(piece.name.clone())
         .expanded(open)
         .mx(if open { 0.0 } else { -8.0 })
+        .my(if open { GAP } else { 0.0 })
         .pl(if open { OPEN } else { CLOSED + 8.0 })
         .pr(if open { 16.0 } else { 8.0 })
         .pt(if open { MIDDLE - 14.0 } else { 6.0 })
-        .pb(if open { 13.0 } else { 6.0 })
+        .pb(if open { FOOT } else { 6.0 })
         .radius(if open { 28.0 } else { 16.0 })
-        .clip_rounded(if open { 28.0 } else { 16.0 })
-        .fill(if open { look.card } else { look.card.alpha(0.0) })
-        .border(1.0, if open { look.rim } else { look.rim.alpha(0.0) })
-        .shadow(6.0, 14.0, if open { look.lift } else { look.lift.alpha(0.0) })
+        .growth_card(if open { GAP } else { 0.0 }, 0.0)
         .press(look.ink.alpha(if open { 0.03 } else { 0.07 }))
-        .child_exit(Transition::opacity())
-        .on_press({
-            let id = id.clone();
-            move |s: &mut State, _: &mut Tx| s.turn(&id)
-        })
-        .child(mark(&kind, drawn, open, now).absolute(left, top))
-        .child(if open { whole(s, look, record, piece, now).key("whole") } else { brief(look, piece, span(piece.start, piece.end)).key("brief") });
-    col().w_full().py(if open { 6.0 } else { 0.0 }).motion(MOVE).child(card)
+        .on_press(move |s: &mut State, _: &mut Tx| s.turn(&id))
+        .child(words.transition_motion(MOVE, MOVE).transition_opacity_motion(FADE, FADE_FAST));
+    // The card is there only while the piece is open; its lower edge moves with the row's.
+    let back = open.then(|| {
+        el().key("back")
+            .pin(Some(0.0), Some(GAP), Some(0.0), Some(GAP))
+            .radius(28.0)
+            .fill(look.card)
+            .border(1.0, look.rim)
+            .shadow(6.0, 14.0, look.lift)
+            .growth_card(GAP, 0.0)
+            .inert()
+            .transition(Transition::opacity())
+            .transition_motion(FADE_FAST, FADE)
+            .exit_delay(0.08)
+    });
+    let shift = if open { MIDDLE - 12.0 } else { 0.0 };
+    let mark = mark(&kind, drawn, open, now).key("mark").absolute(12.0 - 21.0, 18.0 - 21.0).offset(shift, shift).offset_motion(MOVE).inert();
+    col().key(piece.line.clone()).w_full().fold_glide(MOVE).fold_feather(GAP + FOOT).children(back).child(card).child(mark)
+}
+
+/// Fades in on its way from there, and fades out on its way to there.
+fn faded(x: f32, y: f32) -> Transition {
+    Transition::opacity().combined(Transition::offset(x, y))
 }
 
 /// A piece of work in two lines.
@@ -261,7 +284,7 @@ fn whole(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piece
     } else {
         head = head.pb(4.0).child(stem(look, MIDDLE - 8.0 + 14.0));
     }
-    let mut all = col().w_full().child(head);
+    let mut all = col().w_full().growth(folds()).child(head.key("head"));
     if !single {
         let every = format!("{}+", piece.line);
         let most = if piece.moves.len() < 6 || s.open.contains(&every) { piece.moves.len() } else { 4 };
@@ -349,7 +372,7 @@ pub fn more(look: &Look, key: String, words: String, act: impl Fn(&mut State) + 
         .child(icon(&icons::CHEVRON_RIGHT, 20.0).color(look.soft))
 }
 
-/// A step of a piece of work. Its summary unfolds below its name.
+/// A step of a piece of work, a row in a list of `folds`. Its summary unfolds below its name.
 pub fn step(s: &State, look: &'static Look, record: &Arc<Record>, step: &Move, at: String, who: bool) -> El {
     let open = s.open.contains(&step.key);
     let key = step.key.clone();
@@ -363,6 +386,7 @@ pub fn step(s: &State, look: &'static Look, record: &Arc<Record>, step: &Move, a
     }
     let mut all = col()
         .touched(format!("step {}", step.key))
+        .fold_glide(MOVE)
         .role("button")
         .expanded(open)
         .mx(-8.0)
@@ -374,7 +398,7 @@ pub fn step(s: &State, look: &'static Look, record: &Arc<Record>, step: &Move, a
         .child(name.child(text(at).font(look::LABEL).color(look.soft).mt(2.0)));
     if open {
         let several = step.entries.len() > 1;
-        let mut told = col().key("told").w_full().pt(4.0).gap(12.0);
+        let mut told = col().key("told").w_full().pt(4.0).gap(12.0).transition(Transition::opacity()).transition_motion(FADE, FADE_FAST);
         for entry in &step.entries {
             let words = if entry.summary.is_empty() { &entry.title } else { &entry.summary };
             let words = text(words.clone()).font(look::BODY).color(look.said()).wrap();
@@ -448,9 +472,9 @@ fn short(s: &State, look: &'static Look, record: &Arc<Record>, day: &Day) -> El 
         .child(
             icon(&icons::KEYBOARD_ARROW_DOWN, 18.0).color(look.soft).rotate(if open { std::f32::consts::PI } else { 0.0 }).rotate_motion(MOVE),
         );
-    let mut all = col().w_full().motion(MOVE).child(head);
+    let mut all = col().key("short").w_full().fold_glide(MOVE).child(head);
     if open {
-        let mut pieces = col().key("pieces").w_full().gap(2.0);
+        let mut pieces = col().key("pieces").w_full().gap(2.0).growth(folds());
         for piece in &day.short {
             pieces = pieces.child(work(s, look, record, piece, false));
         }
@@ -461,6 +485,7 @@ fn short(s: &State, look: &'static Look, record: &Arc<Record>, day: &Day) -> El 
 
 fn idle(look: &Look, seconds: i64) -> El {
     row()
+        .key("idle")
         .min_h(40.0)
         .items_center()
         .gap(CLOSED - 24.0)

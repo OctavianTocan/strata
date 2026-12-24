@@ -4,10 +4,10 @@ use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration, NaiveDate};
-use rune::{El, Haptic, Icon, Tx, col, el, icon, row, text};
+use rune::{El, Haptic, Icon, Transition, Tx, col, el, icon, row, text};
 
 use crate::base::base;
-use crate::feel::{Act, MOVE, MOVE_FAST, Press, about, loader, mark, pane, quiet, round, twins};
+use crate::feel::{Act, FADE, FADE_FAST, MOVE, MOVE_FAST, Press, about, folds, loader, mark, pane, quiet, round, twins};
 use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Dated, Kind, Look, duration, span};
@@ -88,15 +88,15 @@ pub fn groups<'a>(s: &State, look: &Look, record: &'a Record) -> [(&'static str,
 pub fn projects(s: &State, look: &'static Look, room: Room, record: &Arc<Record>) -> El {
     let from = s.past.from(day_of(s.now));
     let groups = groups(s, look, record);
-    let mut list = col().w_full().px(room.side).pt(12.0).motion(MOVE);
+    let mut list = col().w_full().px(room.side).pt(12.0).growth(folds());
     if groups.iter().all(|(_, projects)| projects.is_empty()) {
         let words = "Projects show up here by themselves once your computers know what you work on.";
-        list = list.child(text(words).font(look::BODY_LARGE).color(look.soft).wrap().pt(12.0));
+        list = list.child(text(words).key("none").font(look::BODY_LARGE).color(look.soft).wrap().pt(12.0));
     } else {
-        list = list.child(pasts(s, look));
+        list = list.child(pasts(s, look).key("pasts"));
     }
     for (wanted, name) in &record.asked {
-        list = list.child(asked(s, look, wanted, name));
+        list = list.child(asked(s, look, wanted, name).key(format!("asked {}", wanted.id)).fold_glide(MOVE));
     }
     for (name, projects) in groups {
         if projects.is_empty() {
@@ -107,7 +107,8 @@ pub fn projects(s: &State, look: &'static Look, room: Room, record: &Arc<Record>
         list = list.child(fold(look, id, name, projects.len(), open));
         if open {
             for project in projects {
-                list = list.child(item(s, look, record, project, from, "projects"));
+                let item = item(s, look, record, project, from, "projects").fold_glide(MOVE);
+                list = list.child(item.transition(Transition::opacity()).transition_opacity_motion(FADE, FADE_FAST));
             }
         }
     }
@@ -225,7 +226,8 @@ pub fn one(s: &State, look: &'static Look, record: &Arc<Record>, project: &Arc<P
     let first = pieces.iter().map(|piece| piece.start).min().unwrap_or(s.now);
     let more = if week > 0 { format!("{} this week", duration(week)) } else { format!("{} since {}", duration(since(pieces, 0, None)), day_of(first).dated()) };
     let going = s.current().is_some_and(|now| pieces.iter().any(|piece| piece.id == now.id));
-    let mut page = col().w_full().px(16.0).motion(MOVE).child(top(look, &look.project(project), Some(project), more, &project.about, going, None));
+    let head = top(look, &look.project(project), Some(project), more, &project.about, going, None);
+    let mut page = col().w_full().px(16.0).growth(folds()).child(head.key("top"));
     let mut groups: Vec<(String, Vec<Arc<Piece>>)> = Vec::new();
     for piece in pieces {
         let name = group(day_of(piece.steps[0].start), today);
@@ -237,7 +239,7 @@ pub fn one(s: &State, look: &'static Look, record: &Arc<Record>, project: &Arc<P
     let count = groups.len();
     for (i, (name, some)) in groups.into_iter().enumerate() {
         let short = format!("short {} {name}", project.key);
-        page = page.child(heading(look, name, i == 0));
+        page = page.child(heading(look, name.clone(), i == 0).key(format!("when {name}")));
         let (long, few) = part(some);
         for (k, piece) in long.iter().enumerate() {
             let last = i + 1 == count && few.is_empty() && k + 1 == long.len();
@@ -264,13 +266,14 @@ pub fn history(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc
     let more = about([name, &format!("{} since {}", duration(piece.time), day_of(piece.start).dated())]);
     let going = s.current().is_some_and(|now| now.id == piece.id);
     let by = (!who).then(|| logos(look, &piece.steps, 3));
-    let mut page = col().w_full().px(16.0).motion(MOVE).child(top(look, &look.piece(piece), piece.project.as_ref(), more, &piece.now, going, by));
+    let head = top(look, &look.piece(piece), piece.project.as_ref(), more, &piece.now, going, by);
+    let mut page = col().w_full().px(16.0).growth(folds()).child(head.key("top"));
     let mut last = None;
     for (i, one) in piece.moves.iter().enumerate() {
         let day = day_of(one.start);
         if last.replace(day) != Some(day) {
             let name = if day >= today - Duration::days(1) { day.near(today) } else { day.dated() };
-            page = page.child(heading(look, name, i == 0));
+            page = page.child(heading(look, name, i == 0).key(format!("when {day}")));
         }
         let end = i + 1 == piece.moves.len();
         page = page.child(step(s, look, record, one, at(one.start), who).ml(START - 8.0).child(branch(look, end)));
@@ -323,7 +326,7 @@ fn twig(s: &State, look: &'static Look, id: String, piece: Option<&str>, last: b
         .radius(16.0)
         .fill(look.card.alpha(if picked { 1.0 } else { 0.0 }))
         .press(look.ink.alpha(if open { 0.03 } else { 0.07 }))
-        .motion(MOVE)
+        .fold_glide(MOVE)
         .child(title)
         .child(branch(look, last))
         .on_press(move |s: &mut State, tx: &mut Tx| match &pick {
@@ -331,7 +334,7 @@ fn twig(s: &State, look: &'static Look, id: String, piece: Option<&str>, last: b
             _ => s.turn(&turned),
         });
     if open {
-        all = all.child(inside().key("inside"));
+        all = all.child(inside().key("inside").transition(Transition::opacity()).transition_motion(FADE, FADE_FAST));
     }
     match held {
         Some(piece) => all.on_long_press(move |s: &mut State, _, tx: &mut Tx| s.pick(&piece, tx)),
@@ -359,11 +362,14 @@ fn inside(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piec
 
 /// Steps on a thin line of their own, so that nobody takes them for the thing they belong to.
 fn steps_of(s: &State, look: &'static Look, record: &Arc<Record>, moves: &[(&Move, bool)], today: NaiveDate) -> El {
-    let mut all = col().w_full().pl(16.0).child(el().pin(Some(0.75), Some(10.0), None, Some(10.0)).w(1.5).radius(0.75).fill(look.line));
-    for (one, who) in moves {
+    let mut all = col().w_full().pl(16.0).growth(folds());
+    for (i, (one, who)) in moves.iter().enumerate() {
+        // Every step carries its part of the line, so that the line grows with it.
+        let (top, bottom) = (if i == 0 { 10.0 } else { 0.0 }, if i + 1 == moves.len() { 10.0 } else { 0.0 });
+        let line = el().pin(Some(0.75 - 8.0), Some(top), None, Some(bottom)).w(1.5).fill(look.line);
         let day = day_of(one.start);
         let when = if day == today { at(one.start) } else { small(day, today) };
-        all = all.child(step(s, look, record, one, when, *who));
+        all = all.child(step(s, look, record, one, when, *who).child(line));
     }
     all
 }

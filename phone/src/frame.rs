@@ -59,27 +59,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let Some(record) = &s.record else { return ground };
     // Before the first computer there is only the way to get to know one.
     let empty = record.hosts.is_empty();
-    let mut pages = layer().key("pages").fill(look.ground).live_scale(s.glide.back.smooth_with(s.side.way()));
+    let mut pages = layer().key("pages").live_scale(s.glide.back.smooth_with(s.side.way()));
     if empty {
         pages = pages.child(invite(s, look, room));
     } else {
         pages = pages.child(still(tabs(s, look, room, cx.keyboard_inset(), record), s.days.here()));
         for (i, leaf) in s.pile.iter().enumerate() {
-            pages = pages.child(shade(look, format!("shade {i}"))).children(leafed(s, look, room, record, i, leaf));
+            pages = pages.child(shade(look, format!("shade {i}"))).children(leafed(s, look, room, record, i, leaf).into_iter().flatten());
         }
         pages = pages.child(still(foot(s, look, room, record), s.days.here())).children(days(s, look, room, record));
     }
     let sheet = sheets::sheet(s, look, room, cx.keyboard_inset(), record);
-    if sheet.is_some() || s.side != Shelf::Away {
+    let apart = sheet.is_some() || s.side != Shelf::Away;
+    if apart {
         // The pages step back.
-        pages = pages.clip_rounded(LOOSE);
+        pages = pages.fill(look.ground).clip_rounded(LOOSE);
     }
     if sheet.is_some() || s.side.here() {
         // Nothing on them can be reached.
         pages = pages.inert().a11y_hidden();
     }
     let home = !empty && s.tab == HOME && s.pile.is_empty() && s.search.is_none() && sheet.is_none() && s.side != Shelf::Open;
-    let ground = ground.child(behind(s, look)).child(pages).children(side(s, look, room, cx.keyboard_inset(), record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
+    let ground = ground.children(apart.then(|| behind(s, look))).child(pages).children(side(s, look, room, cx.keyboard_inset(), record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
     let ground = if home { ground.on_edge_drag(SwipeEdge::Left, room.width, |s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)) } else { ground };
     // Android asks only while something here answers. Otherwise Back leaves the app.
     if s.closes() { ground.on_back_gesture(back) } else { ground }
@@ -132,14 +133,15 @@ fn tabs(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Re
             TIMELINE => timeline(s, look, room, record),
             _ => projects(s, look, room, record),
         };
-        let list = sheet(look, room, 0.0, content).key(LISTS[page]).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.scrolled(page, at.offset[1], tx));
+        let list = column(room, RISE, content).key(LISTS[page]).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.scrolled(page, at.offset[1], tx));
         pager = pager.child(
             el().w(room.width)
                 .h(room.height)
                 .scroll_snap_align(ScrollSnapAlign::Start)
                 .scroll_snap_stop(ScrollSnapStop::Always)
-                .child(beneath(look, room))
-                .child(list),
+                .children(white(look, room, &s.glide.heads[page], 0.0))
+                .child(list)
+                .children(rim(look, room)),
         );
     }
     let seeking = s.search.is_some();
@@ -156,25 +158,51 @@ fn tabs(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Re
     under(page, room, !s.pile.is_empty())
 }
 
-/// The list of a page lies on a sheet that first rises under the heading and then scrolls inside its round corners.
-pub fn sheet(look: &Look, room: Room, tall: f32, content: El) -> El {
+/// The list of a page. It lies on a white sheet that first rises under the heading, `far` up. Then the list scrolls inside the sheet, whose upper corners are the [`rim`]'s.
+pub fn column(room: Room, far: f32, content: El) -> El {
     let top = room.top + SHEET;
     col()
         .pin(Some(0.0), Some(top), Some(0.0), Some(0.0))
         .scroll(ScrollSpec::default())
-        .clip_corners([ROUND, ROUND, 0.0, 0.0])
-        .child(el().h(RISE + tall))
-        .child(col().w_full().min_h(room.height - top).corners([ROUND, ROUND, 0.0, 0.0]).fill(look.panel).pb(room.foot()).child(content))
+        .clip_corners([0.0; 4])
+        .child(el().h(far))
+        .child(col().w_full().min_h(room.height - top).pb(room.foot()).child(content))
+}
+
+/// The upper corners of a list. They lie over it in the colour of the ground: cutting the list itself round would make everything in it much more work to draw.
+pub fn rim(look: &Look, room: Room) -> [El; 2] {
+    let corner = |key: &'static str, left, right, x: f32| {
+        // A ring whose hole is as round as the sheet.
+        let ring = el().absolute(x, -ROUND).size(4.0 * ROUND, 4.0 * ROUND).radius(2.0 * ROUND).border(ROUND, look.ground);
+        el().key(key).pin(left, Some(room.top + SHEET), right, None).size(ROUND, ROUND).clip_corners([0.0; 4]).inert().a11y_hidden().child(ring)
+    };
+    [corner("left rim", Some(0.0), None, -ROUND), corner("right rim", None, Some(0.0), -2.0 * ROUND)]
+}
+
+/// The white sheet, `foot` round at its lower corners. It lies beneath the list and isn't a part of it.
+pub fn flat(look: &Look, room: Room, foot: f32) -> El {
+    el().pin(Some(0.0), Some(room.top + SHEET), Some(0.0), Some(0.0)).corners([ROUND, ROUND, foot, foot]).fill(look.panel)
+}
+
+/// The white sheet that rises with its list. A second piece stays at the lower edge, where the first one leaves room.
+fn white(look: &Look, room: Room, head: &Head, foot: f32) -> [El; 2] {
+    let far = RISE + head.tall.get();
+    let piece = |corners| el().corners(corners).fill(look.panel);
+    [
+        piece([0.0, 0.0, foot, foot]).key("white foot").pin(Some(0.0), None, Some(0.0), Some(0.0)).h(far + foot + 2.0),
+        piece([ROUND, ROUND, 0.0, 0.0]).key("white").pin(Some(0.0), Some(room.top + SHEET + far), Some(0.0), Some(foot)).live_offset(&head.sheet),
+    ]
+}
+
+/// A page of the pile, without its white sheet. Its corners are round, to be seen while it is on its way.
+/// Each part has its own round corners: cutting the whole page round would be much more work to draw.
+pub fn paper(look: &Look, room: Room) -> El {
+    layer().child(el().key("paper").pin(Some(0.0), Some(0.0), Some(0.0), None).h(room.height / 2.0).corners([LOOSE, LOOSE, 0.0, 0.0]).fill(look.ground))
 }
 
 /// The same white sheet with one thing in the middle of it.
 pub fn blank(look: &Look, room: Room, content: El) -> El {
-    el().pin(Some(0.0), Some(room.top + SHEET), Some(0.0), Some(0.0)).corners([ROUND, ROUND, 0.0, 0.0]).fill(look.panel).center().px(48.0).pb(room.foot()).child(content)
-}
-
-/// What shows when a list is pulled over its end.
-pub fn beneath(look: &Look, room: Room) -> El {
-    el().pin(Some(0.0), Some(room.height / 2.0), Some(0.0), Some(0.0)).fill(look.panel)
+    flat(look, room, LOOSE).center().px(48.0).pb(room.foot()).child(content)
 }
 
 /// The three headings lie over the pages. Each moves with its own page: [`Head`].
@@ -216,21 +244,30 @@ fn heading(head: &Head, room: Room, tall: f32) -> El {
 }
 
 /// A page on the pile. It comes in from the right and leaves the same way, or with the finger that pulls it back.
-fn leafed(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: usize, leaf: &Leaf) -> Option<El> {
+fn leafed(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: usize, leaf: &Leaf) -> Option<[El; 2]> {
     let page = match &leaf.page {
         Page::Chat(id) => crate::chat::reader(s, look, room, record, id)?,
         _ => plain(s, look, room, record, i, leaf)?,
     };
     let last = i + 1 == s.pile.len();
     let width = room.width;
-    Some(
+    // Under the round corners of a page that has arrived lies the same ground. It goes at once when the page leaves.
+    let ground = layer()
+        .key(format!("ground {i}"))
+        .fill(look.ground)
+        .transition(Transition::opacity())
+        .transition_motion(swift(0.1), Anim::INSTANT)
+        .enter_delay(0.45)
+        .hidden(leaf.held)
+        .inert();
+    Some([
+        ground,
         layer()
             .key(format!("{i} {:?}", leaf.page))
-            .transition(Transition::offset(width, 0.0))
+            // It stays whole until it has left.
+            .transition(Transition::offset(width, 0.0).fade_last(0.01))
             .transition_motion(REST, REST)
             .live_offset(leaf.pull.smooth(REST))
-            // Under the round corners of a page that has arrived lies the same ground.
-            .child(layer().fill(look.ground).transition(Transition::opacity()).transition_motion(swift(0.1), Anim::INSTANT).enter_delay(0.45).hidden(leaf.held))
             .child(under(page, room, !last))
             .on_back_gesture(move |s: &mut State, event: BackGestureEvent, tx: &mut Tx| {
                 let Some(leaf) = s.pile.last_mut().filter(|_| last) else { return false };
@@ -249,7 +286,7 @@ fn leafed(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: u
                 }
                 true
             }),
-    )
+    ])
 }
 
 /// A page with a heading that moves up beside the round button.
@@ -275,7 +312,7 @@ fn plain(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: us
     if let Some(key) = change {
         title = title.touched("name").label("Change the project").on_press(move |s: &mut State, _: &mut Tx| s.ask(Sheet::Change(key.clone()), &name));
     }
-    let list = sheet(look, room, tall, col().w_full().px(room.side - 16.0).child(content)).key(format!("list {i}")).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| {
+    let list = column(room, RISE + tall, col().w_full().px(room.side - 16.0).child(content)).key(format!("list {i}")).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| {
         if let Some(leaf) = s.pile.get(i) {
             leaf.head.rise(at.offset[1], 0.0);
         }
@@ -284,7 +321,7 @@ fn plain(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: us
     let back = round(s, look, "back", "Back", &icons::ARROW_BACK, false).pin(Some(room.side), Some(room.top + 6.0), None, None).on_press(|s: &mut State, tx: &mut Tx| {
         s.back(tx);
     });
-    let mut page = layer().fill(look.ground).clip_rounded(LOOSE).child(beneath(look, room)).child(list).child(el().pin(Some(0.0), Some(room.top), Some(0.0), None).h(0.0).child(title)).child(back);
+    let mut page = paper(look, room).children(white(look, room, &leaf.head, LOOSE)).child(list).children(rim(look, room)).child(el().pin(Some(0.0), Some(room.top), Some(0.0), None).h(0.0).child(title)).child(back);
     if let Some(more) = more {
         page = page.child(more.pin(None, Some(room.top + 6.0), Some(room.side), None));
     }

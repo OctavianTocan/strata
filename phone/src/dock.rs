@@ -141,18 +141,19 @@ fn pill(s: &State, look: &Look) -> [El; 2] {
 
 /// A pill whose color changes from the top to the bottom. The flat one below it makes its edge smooth.
 fn graded(shape: Shape, [left, top, width, height]: [f32; 4], upper: Color, lower: Color) -> Shape {
-    const STEPS: usize = 24;
+    const STEPS: usize = 40;
     let (round, middle) = (height / 2.0, top + height / 2.0);
     let edge = |i: usize| {
         let turn = PI * i as f32 / STEPS as f32;
         let (inset, y) = ((round - 0.4) * turn.sin(), middle - (round - 0.4) * turn.cos());
-        ([left + round - inset, y], [left + width - round + inset, y], upper.mix(lower, (y - top) / height))
+        ([left + round - inset, y], [left + width - round + inset, y])
     };
-    let (mut points, mut colors) = (Vec::with_capacity(6 * STEPS), Vec::with_capacity(6 * STEPS));
+    let (mut points, mut colors) = (Vec::with_capacity(6 * STEPS), Vec::with_capacity(2 * STEPS));
     for i in 0..STEPS {
-        let ((a, b, above), (c, d, below)) = (edge(i), edge(i + 1));
+        let ((a, b), (c, d)) = (edge(i), edge(i + 1));
         points.extend([a, b, c, b, d, c]);
-        colors.extend([above, above, below, above, below, below]);
+        // Every triangle has one color.
+        colors.extend([upper.mix(lower, ((a[1] + c[1]) / 2.0 - top) / height); 2]);
     }
     shape.rounded_rect([left, top, width, height], round, upper.mix(lower, 0.5)).triangles(points, colors)
 }

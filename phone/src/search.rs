@@ -9,7 +9,7 @@ use rune::{Color, El, EnterKeyHint, GrowthSpec, Icon, KeyboardDismissMode, Trans
 use crate::computers::face;
 use crate::feel::{Feel, Press, about, label, quiet, round, swift};
 use crate::find::Words;
-use crate::frame::{Room, beneath, layer, sheet};
+use crate::frame::{Room, column, flat, layer, rim};
 use crate::icons;
 use crate::look::{self, Dated, Look, clock};
 use crate::projects::{groups, lately};
@@ -232,8 +232,9 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
             .fill(look.ground)
             .transition(Transition::opacity())
             .transition_motion(swift(0.2), swift(0.2))
-            .child(beneath(look, room))
-            .child(sheet(look, room, -RISE, list).key(LIST).keyboard_dismiss_mode(KeyboardDismissMode::OnDrag))
+            .child(flat(look, room, 0.0))
+            .child(column(room, 0.0, list).key(LIST).keyboard_dismiss_mode(KeyboardDismissMode::OnDrag))
+            .children(rim(look, room))
             .child(pill),
     )
 }
