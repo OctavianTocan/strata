@@ -50,7 +50,9 @@ impl Feel for El {
     }
 
     fn ink(self, color: Color, height: f32) -> Self {
-        self.press(color.alpha(0.1 * (64.0 / height).sqrt().min(1.0))).press_motion(swift(0.08), swift(0.25))
+        let ink = self.press(color.alpha(0.1 * (64.0 / height).sqrt().min(1.0))).press_motion(swift(0.08), swift(0.25));
+        // A mouse shows what it could press. A finger hides it.
+        if cfg!(target_os = "android") { ink } else { ink.hover(color.alpha(0.05)) }
     }
 
     fn card(self, look: &Look, radius: f32) -> Self {

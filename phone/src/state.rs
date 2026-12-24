@@ -537,6 +537,23 @@ impl State {
         self.sheet.is_some() || self.menu || self.detail.is_some() || self.days.here() || self.side.here() || self.search.is_some() || self.tab != HOME || !self.pile.is_empty() || !self.picked.is_empty()
     }
 
+    /// Puts away whatever lies over the pages.
+    pub fn clear(&mut self, tx: &mut Tx) {
+        tx.animated();
+        self.menu = false;
+        self.detail = None;
+        if self.days.here() {
+            self.fold(tx);
+        }
+        if self.sheet.is_some() {
+            self.shut(tx);
+        }
+        if self.side.here() {
+            self.seek = None;
+            self.shelve(false, tx);
+        }
+    }
+
     pub fn back(&mut self, tx: &mut Tx) -> bool {
         // Rune lets what no finger started jump to its place, and the Back button is no finger.
         tx.animated();

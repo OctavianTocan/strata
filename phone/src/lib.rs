@@ -30,6 +30,8 @@ mod run;
 mod search;
 mod store;
 mod timeline;
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+mod window;
 mod written;
 
 use base::base;
@@ -53,12 +55,23 @@ pub fn run() {
             let shown = false;
             state::poll(s, tx) | shown
         }),
-        on_key: Some(|s, event, tx| event.key == Key::Escape && s.back(tx)),
-        ..AppSpec::new("Strata", (412.0, 915.0), State::default, frame::view)
+        on_key: Some(|s, event, tx| {
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+            if window::key(s, event, tx) {
+                return true;
+            }
+            event.key == Key::Escape && s.back(tx)
+        }),
+        min_size: Some((360.0, 480.0)),
+        ..AppSpec::new("Strata", (480.0, 820.0), State::default, frame::view)
     })
-    .on_visibility(|_, on, _| base().link.show(on))
+    // A window on a computer stays connected behind others, so that it is up to date when it comes back.
+    .on_visibility(|_, on, _| base().link.show(on || cfg!(not(any(target_os = "android", target_arch = "wasm32")))))
     .on_network_change(|_, _, _| base().link.network())
     .on_open_url(|_, link, _| _ = base().met(link.to_string(), false));
+    // On a Mac the pages reach up to the edge of the window.
+    #[cfg(target_os = "macos")]
+    let app = app.titlebar(rune::Titlebar::new(36.0));
     #[cfg(target_arch = "wasm32")]
     let app = app.on_url_change(|_, _, _| page::arrived());
     if base().start.plain { app.run() } else { app.effect_compositor(glass::Glass::default()).run() };
@@ -67,10 +80,16 @@ pub fn run() {
 #[cfg(target_os = "android")]
 rune::android_main!(run);
 
-/// Shows a record that lies on this computer.
+/// Opens Strata in a window. `STRATA_DB` names another record to show, for pictures and films.
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-pub fn start(file: &std::path::Path) -> anyhow::Result<()> {
-    base::begin(base::Start { name: String::from("Computer"), ..Default::default() }, |_| store::Store::open(file))?;
+pub fn start() -> anyhow::Result<()> {
+    let other = std::env::var_os("STRATA_DB");
+    let own = other.is_none();
+    let file = other.map_or_else(window::file, |file| Ok(file.into()))?;
+    base::begin(base::Start { name: String::from("Strata's window"), ..Default::default() }, |_| store::Store::open(&file))?;
+    if own {
+        window::meet();
+    }
     run();
     Ok(())
 }

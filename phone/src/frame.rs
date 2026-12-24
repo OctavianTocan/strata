@@ -37,8 +37,9 @@ impl Room {
     fn of(cx: &Cx<State>) -> Self {
         let (width, height) = cx.window_size();
         let [top, _, below, _] = cx.safe_area();
+        let bar = cx.chrome_insets();
         // A window without a status bar still gets some air above its buttons.
-        Self { width, height, top: top.max(10.0), below, side: ((width - 640.0) / 2.0).max(16.0), held: false }
+        Self { width, height, top: top.max(bar.height).max(bar.top).max(10.0), below, side: ((width - 640.0) / 2.0).max(16.0), held: false }
     }
 
     /// What a list leaves free at its end, so that nothing stays under the bar.
@@ -56,6 +57,9 @@ pub const LOOSE: f32 = 31.0;
 const LINE: f32 = 36.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // A phone tells its own way of writing the time when the app starts, a browser its page's.
+    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+    crate::look::count_to_24(cx.uses_24_hour_time());
     let look = look(cx.system_dark());
     let room = Room::of(cx);
     s.width.set(room.width);
@@ -92,6 +96,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let ground = ground.children(apart.then(|| behind(s, look))).child(pages).children(side(s, look, room, cx.keyboard_inset(), record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
     let ground = if home { ground.on_edge_drag(SwipeEdge::Left, room.width, |s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)) } else { ground };
     // Android asks only while something here answers. Otherwise Back leaves the app.
+    // The strip a window is held by, where the pages reach up to its edge.
+    let bar = cx.chrome_insets().height;
+    let ground = ground.children((bar > 0.0).then(|| el().key("window").pin(Some(0.0), Some(0.0), Some(0.0), None).h(bar).window_drag()));
     let ground = ground.on_paste(meet::pasted);
     if s.closes() { ground.on_back_gesture(back) } else { ground }
 }
