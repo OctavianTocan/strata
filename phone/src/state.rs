@@ -120,6 +120,8 @@ pub struct State {
     pub now: i64,
     /// How wide the screen is.
     pub width: Cell<f32>,
+    /// The width last seen, the width of the whole window, and how much larger than usual everything is shown.
+    pub zoom: Cell<(f32, f32, f32)>,
     /// The page in front.
     pub tab: usize,
     /// Where the pages are gliding to after a tap.

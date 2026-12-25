@@ -269,11 +269,14 @@ pub fn differs(look: &Look, piece: &Piece) -> bool {
 fn whole(s: &State, look: &'static Look, record: &Arc<Record>, piece: &Arc<Piece>, now: bool) -> El {
     let differs = differs(look, piece);
     let single = piece.single();
+    // Long words need all the room on a narrow page. The logos are told in words further down.
+    let narrow = s.width.get() < 320.0;
+    let size = if narrow { look::SHEET } else { look::TITLE_LARGE };
     let mut title = row()
         .items_start()
         .gap(10.0)
-        .child(text(piece.name.clone()).role("heading").font(look::TITLE_LARGE).color(look.ink).wrap().grow(1.0).flex_basis(0.0));
-    if !differs {
+        .child(text(piece.name.clone()).role("heading").font(size).color(look.ink).wrap_anywhere().grow(1.0).flex_basis(0.0).min_w(0.0));
+    if !differs && !narrow {
         title = title.child(logos(look, &piece.steps, 3).mt(6.0));
     }
     let mut head = col().w_full().child(title).child(if now {

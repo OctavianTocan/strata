@@ -34,9 +34,9 @@ pub struct Room {
 }
 
 impl Room {
-    fn of(cx: &Cx<State>) -> Self {
+    fn of(cx: &Cx<State>, zoom: f32) -> Self {
         let (width, height) = cx.window_size();
-        let [top, _, below, _] = cx.safe_area();
+        let [top, _, below, _] = cx.safe_area().map(|edge| edge / zoom);
         let bar = cx.chrome_insets();
         // A window without a status bar still gets some air above its buttons.
         Self { width, height, top: top.max(bar.height).max(bar.top).max(10.0), below, side: ((width - 640.0) / 2.0).max(16.0), held: false }
@@ -53,6 +53,8 @@ const SHEET: f32 = 60.0;
 pub const ROUND: f32 = 27.0;
 /// The corners of a page that is on its way.
 pub const LOOSE: f32 = 31.0;
+/// The least width a page needs.
+const NARROW: f32 = 280.0;
 /// The line of a heading.
 const LINE: f32 = 36.0;
 
@@ -60,21 +62,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // A phone tells its own way of writing the time when the app starts, a browser its page's.
     #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
     crate::look::count_to_24(cx.uses_24_hour_time());
+    // Larger letters come with everything around them, up to where a page would get too narrow for its words.
+    // The width comes at the size asked for before, as soon as that has taken effect.
+    let (seen, whole, zoom) = s.zoom.get();
+    let width = cx.window_size().0;
+    let whole = if width == seen { whole } else if zoom > 0.0 { width * zoom } else { width };
+    let zoom = cx.system_text_scale().clamp(0.85, 2.0).min((whole / NARROW).max(1.0));
+    s.zoom.set((width, whole, zoom));
+    cx.zoom(zoom);
+    let keyboard = cx.keyboard_inset() / zoom;
     let look = look(cx.system_dark());
-    let room = Room::of(cx);
+    let room = Room::of(cx, zoom);
     s.width.set(room.width);
     let ground = el().w_full().h_full().fill(look.ground);
     let Some(record) = &s.record else { return ground };
     // Before the first computer there is only the way to get to know one.
     let empty = record.hosts.is_empty();
-    let sheet = sheets::sheet(s, look, room, cx.keyboard_inset(), record);
+    let sheet = sheets::sheet(s, look, room, keyboard, record);
     let apart = sheet.is_some() || s.side != Shelf::Away;
     let room = Room { held: apart, ..room };
     let mut pages = layer().key("pages").live_scale(s.glide.back.smooth_with(s.side.way()));
     if empty {
         pages = pages.child(invite(s, look, room));
     } else {
-        let tabs = still(tabs(s, look, room, cx.keyboard_inset(), record), s.days.here());
+        let tabs = still(tabs(s, look, room, keyboard, record), s.days.here());
         let mut all = layer().key("all").child(beneath(s, layer().key("tabs"), 0).child(tabs).children((!s.pile.is_empty()).then(|| shade(look, "shade".into()))));
         for (i, leaf) in s.pile.iter().enumerate() {
             all = all.children(leafed(s, look, room, record, i, leaf).into_iter().flatten());
@@ -90,10 +101,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         pages = pages.inert().a11y_hidden();
     }
     let home = !empty && s.tab == HOME && s.pile.is_empty() && s.search.is_none() && sheet.is_none() && s.side != Shelf::Open;
-    let low = sheet.is_some() && sheets::low(room, cx.keyboard_inset());
+    let low = sheet.is_some() && sheets::low(room, keyboard);
     let pages = cut(pages, "cut sheet", &s.glide.over, 0.0, None, low);
     let pages = cut(pages, "cut side", &s.glide.shelf, LOOSE, Some(s.side.way()), apart);
-    let ground = ground.children(apart.then(|| behind(s, look))).child(pages).children(side(s, look, room, cx.keyboard_inset(), record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
+    let ground = ground.children(apart.then(|| behind(s, look))).child(pages).children(side(s, look, room, keyboard, record)).children(sheet).children(s.flight.as_ref().map(|flight| flight.show(look, room)));
     let ground = if home { ground.on_edge_drag(SwipeEdge::Left, room.width, |s: &mut State, drag: &mut Drag, tx: &mut Tx| s.pull(drag, tx)) } else { ground };
     // Android asks only while something here answers. Otherwise Back leaves the app.
     // The strip a window is held by, where the pages reach up to its edge.
