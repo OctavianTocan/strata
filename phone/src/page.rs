@@ -20,6 +20,7 @@ extern "C" {
     fn say(text: String);
     fn full() -> bool;
     fn week() -> u32;
+    fn scan(read: JsValue);
 }
 
 struct Console;
@@ -77,6 +78,12 @@ pub fn arrived() {
         _ = rune::web::replace_url(page);
         base().met(address, false);
     }
+}
+
+/// Opens the camera until it has seen the code of a computer.
+pub fn look() {
+    let read = Closure::<dyn FnMut(Vec<u8>, u32) -> bool>::new(|grey: Vec<u8>, width: u32| crate::lens::read(&grey, width as usize).is_some_and(|words| base().scanned(words)));
+    scan(read.into_js_value());
 }
 
 async fn write() -> Result<()> {

@@ -263,6 +263,7 @@ fn install_window(program: &Path) -> Result<()> {
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>{}</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>Strata reads the code on another computer with the camera.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Strata connects to your other computers directly when they are on the same network.</string>", env!("CARGO_PKG_VERSION"))))?;
     sign(&window())
 }

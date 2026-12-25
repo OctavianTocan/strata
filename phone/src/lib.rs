@@ -3,6 +3,8 @@
 mod base;
 #[cfg(not(target_arch = "wasm32"))]
 mod book;
+#[cfg(target_os = "macos")]
+mod camera;
 mod chat;
 mod computers;
 mod days;
@@ -13,6 +15,8 @@ mod frame;
 mod glass;
 mod home;
 mod icons;
+#[cfg(any(target_os = "android", target_arch = "wasm32"))]
+mod lens;
 mod link;
 mod look;
 mod meet;

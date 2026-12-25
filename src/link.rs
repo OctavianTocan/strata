@@ -272,10 +272,12 @@ pub async fn pair(store: &Store, config: &Config) -> Result<()> {
     use qrcode::render::unicode::Dense1x2;
     println!("{}", picture.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build());
     println!("Open Strata on your phone and scan this code. It works once, for ten minutes.");
-    if !config.relay.is_empty() {
+    if config.relay.is_empty() {
+        println!("On another computer, paste this address into Strata: {address}");
+    } else {
         let mut page = url::Url::parse(&config.relay)?.join("/app/")?;
         page.set_fragment(address.query());
-        println!("Or open Strata in a browser with this address: {page}");
+        println!("On another computer, open this address in a browser or paste it into Strata: {page}");
     }
     let started = now();
     while now() < started + PAIRING_SECONDS {

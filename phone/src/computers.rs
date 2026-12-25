@@ -54,6 +54,7 @@ pub fn computers(s: &State, look: &'static Look, record: &Arc<Record>) -> El {
         .gap(2.0)
         .children(record.hosts.iter().enumerate().map(|(i, host)| item(s, look, record, host, (i, count))))
         .child(add)
+        .children(HOW.either.then(|| meet::other(s, look).w_full().mt(6.0)))
         .child(text(format!("Strata {}", base().start.version)).font(look::BODY_SMALL).color(look.soft).align(Align::Center).w_full().mt(14.0))
 }
 

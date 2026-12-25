@@ -53,9 +53,7 @@ pub extern "system" fn Java_strata_Native_decode<'a>(mut env: EnvUnowned<'a>, _:
     env.with_env(|env| -> Result<JString<'a>, jni::errors::Error> {
         let grey = env.convert_byte_array(&grey)?;
         let (width, height) = (width as usize, height as usize);
-        let mut picture = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| grey.get(y * width + x).copied().unwrap_or(0));
-        let words = picture.detect_grids().into_iter().find_map(|grid| grid.decode().ok()).map(|(_, words)| words);
-        match words {
+        match crate::lens::read(&grey[..grey.len().min(width * height)], width) {
             Some(words) => JString::from_str(env, words),
             None => Ok(JString::null()),
         }

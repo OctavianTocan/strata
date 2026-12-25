@@ -35,7 +35,20 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.5"
+
+[target.'cfg(any(target_os = "android", target_arch = "wasm32"))'.dependencies]
 rqrr = { version = "0.11", default-features = false }
+
+# The camera of a Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-quartz-core", "NSApplication", "NSButton", "NSColor", "NSControl", "NSFont", "NSResponder", "NSTextField", "NSText", "NSView", "NSWindow", "NSGraphics", "NSPanel", "NSCell"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-quartz-core", "AVCaptureDevice", "AVCaptureInput", "AVCaptureMetadataOutput", "AVCaptureOutput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureVideoPreviewLayer", "AVMediaFormat", "AVMetadataObject", "AVAnimation"] }
+objc2-core-foundation = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString", "NSError", "NSGeometry", "NSObject"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "CALayer"] }
 
 # In a browser: only what the app uses, and nothing that asks for the newest browsers.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

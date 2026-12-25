@@ -233,6 +233,7 @@ pub fn invite(s: &State, look: &'static Look, room: Room) -> El {
                 ),
         )
         .child(main(s, look, "scan", HOW.button, HOW.picture, true).w_full().on_press(meet::add))
+        .children(HOW.either.then(|| meet::other(s, look).w_full()))
 }
 
 fn emblem(s: &State, look: &Look) -> El {
