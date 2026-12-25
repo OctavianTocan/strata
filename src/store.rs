@@ -573,7 +573,7 @@ impl Store {
             return Ok(wish);
         }
         let sql = "select s.source || ':' || s.conversation from stretch s join entry e on e.gone = 0 and e.id glob s.key || ':*'
-                   where s.last > ?1 and s.done >= s.last and s.source || ':' || s.conversation not in (select conversation from listed)
+                   where s.last > ?1 and s.done >= s.last and s.source in ('T3 Code', 'Codex', 'Claude') and s.source || ':' || s.conversation not in (select conversation from listed)
                    order by s.last desc limit 1";
         Ok(db.query_row(sql, [since], |r| r.get(0)).optional()?)
     }

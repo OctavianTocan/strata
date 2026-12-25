@@ -10,7 +10,7 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::Mutex};
 
 const AUTH: &str = "https://auth.openai.com";
 const API: &str = "https://api.openai.com/v1";
-const CALLBACK: &str = "http://127.0.0.1:1455/auth/callback";
+pub const CALLBACK: &str = "http://127.0.0.1:1455/auth/callback";
 const MODEL: &str = "gpt-6-luna";
 
 /// Problems that call for something other than trying again in a minute.
@@ -33,7 +33,7 @@ impl std::fmt::Display for Trouble {
 }
 impl std::error::Error for Trouble {}
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(60));
     client.build().expect("cannot set up HTTPS")
 });
@@ -46,7 +46,7 @@ pub fn signed_in() -> bool {
     file().exists()
 }
 
-fn random() -> String {
+pub fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
@@ -71,7 +71,7 @@ async fn token(form: &[(&str, &str)]) -> Result<Value> {
 pub async fn login() -> Result<()> {
     let (verifier, state, nonce) = (random(), random(), random());
     let host = format!("urn:uuid:{}", random_uuid());
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let challenge = challenge(&verifier);
     let page = url::Url::parse_with_params(&format!("{AUTH}/api/accounts/authorize"), &[
         ("client_id", "dynamic_agent_client"),
         ("agent_name_hint", "Strata"),
@@ -85,13 +85,7 @@ pub async fn login() -> Result<()> {
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
     ])?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:1455").await
-        .context("another program is waiting for a ChatGPT sign-in; finish or close that one first")?;
-    println!("Sign in with ChatGPT in the browser window that opens. If none opens, use this address:\n\n{page}\n");
-    crate::setup::open_page(page.as_str());
-
-    let back = tokio::time::timeout(Duration::from_secs(1500), callback(listener)).await
-        .context("nobody signed in within 25 minutes")??;
+    let back = browser(&page, "ChatGPT").await?;
     let get = |key: &str| back.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.to_string());
     if get("state").as_deref() != Some(&state) {
         bail!("the answer belongs to another sign-in; try again");
@@ -113,6 +107,19 @@ pub async fn login() -> Result<()> {
     save(&client, &got, None)?;
     println!("Signed in.");
     Ok(())
+}
+
+pub fn challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// Opens a page to sign in and returns the address the browser comes back to.
+pub async fn browser(page: &url::Url, place: &str) -> Result<url::Url> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:1455").await
+        .context("another program is waiting for a sign-in; finish or close that one first")?;
+    println!("Sign in with {place} in the browser window that opens. If none opens, use this address:\n\n{page}\n");
+    crate::setup::open_page(page.as_str());
+    tokio::time::timeout(Duration::from_secs(1500), callback(listener)).await.context("nobody signed in within 25 minutes")?
 }
 
 /// Waits for the browser to come back with the result.

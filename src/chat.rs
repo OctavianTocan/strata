@@ -220,7 +220,7 @@ fn file_parts(s: &Stretch) -> Result<(String, Vec<Value>)> {
         if let Some(title) = ["customTitle", "aiTitle"].iter().find_map(|key| v[*key].as_str()) {
             name = title.to_string();
         }
-        if s.source == "Claude" { claude(&v, at, &mut all, &mut places) } else { codex(&v, at, &mut all) }
+        if s.source == "Codex" { codex(&v, at, &mut all) } else { claude(&v, at, &mut all, &mut places) }
         Ok(true)
     })?;
     Ok((name, all))

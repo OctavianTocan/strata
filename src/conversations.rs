@@ -2,7 +2,7 @@
 //!
 //! Every five minutes, files and threads that changed are looked through for new messages. Messages without a pause of
 //! 30 minutes between them form a stretch. Luna then splits each stretch into entries, one per goal, newest stretch first.
-use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, store::{Entry, Place, STATES, Store, Stretch, Task, now}};
+use crate::{chatgpt::Trouble, config::{self, Config}, model, redact::redact, sources, store::{Entry, Place, STATES, Store, Stretch, Task, now}};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, SecondsFormat};
 use regex::{Captures, Regex};
@@ -31,6 +31,12 @@ Work through the text from the first line to the last. Every request the person 
 Messages are numbered. \"from\" is the number of an entry's first message and \"to\" the number of its last one.
 Answer only with JSON: {\"entries\":[{\"from\":1,\"to\":9,\"title\":\"up to 8 words\",\"summary\":\"one to three short sentences\",\"project\":\"\",\"category\":\"\"}]}";
 
+/// For what comes from other apps, where the person talks with people.
+const OTHERS: &str = "\
+This time there is no coding agent. The text comes from {app}: messages, mail, a meeting or an event with other people. Lines of \"Person\" are the person's own, lines of \"Other\" begin with the name of who said it.
+Write what it was about, what was agreed and what the person has to do now, with the names of the people. A meeting or an event is one entry. Small talk that leads to nothing needs no entry.
+Leave the project empty unless the text clearly belongs to one of the projects.";
+
 /// Asked together with the entries, so that a list of tasks costs no question of its own.
 const TASKS: &str = "\
 Keep a list of what the person asked the agent for. Each thing asked for is one task: a change, an answer, a check, a file. A message with five wishes gives five tasks.
@@ -47,10 +53,11 @@ struct Message {
 }
 
 pub async fn watch(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
-    if config.conversations.is_empty() {
-        std::future::pending::<()>().await;
-    }
     loop {
+        if config.conversations.is_empty() && !sources::folder().exists() {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            continue;
+        }
         let looked = {
             let (store, config) = (store.clone(), config.clone());
             tokio::task::spawn_blocking(move || look(&store, &config)).await?
@@ -109,6 +116,7 @@ fn look(store: &Store, config: &Config) -> Result<()> {
     if config.reads("claude") {
         find_files(&config::home().join(".claude/projects"), 1, &mut files);
     }
+    find_files(&sources::folder(), 1, &mut files);
     let imported = codex_imports();
     for path in files {
         let Ok(about) = path.metadata() else { continue };
@@ -176,11 +184,11 @@ fn look_file(store: &Store, config: &Config, path: &Path, mut place: Place, chan
     }
     let mut messages = Vec::new();
     let end = lines(path, from, |offset, line| {
-        let found = message(source, line).filter(|m| m.time >= config.conversations_since);
+        let found = message(&source, line).filter(|m| m.time >= config.conversations_since);
         messages.extend(found.map(|m| (offset, m.time)));
         Ok(true)
     })?;
-    add(store, &mut place, source, &id, &name, &messages)?;
+    add(store, &mut place, &source, &id, &name, &messages)?;
     place.size = if packed { path.metadata()?.len() as i64 } else { end };
     place.changed = changed;
     store.set_place(&name, &place)
@@ -210,10 +218,13 @@ pub(crate) fn lines(path: &Path, from: i64, mut each: impl FnMut(i64, &str) -> R
 }
 
 /// Which program a file belongs to, and the conversation's id. None when no person typed in it.
-fn whose(path: &Path) -> Result<Option<(&'static str, String)>> {
+fn whose(path: &Path) -> Result<Option<(String, String)>> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(app) = sources::app(path) {
+        return Ok(Some((app, name.trim_end_matches(".jsonl").to_string())));
+    }
     if !name.starts_with("rollout-") {
-        return Ok(Some(("Claude", name.trim_end_matches(".jsonl").to_string())));
+        return Ok(Some(("Claude".into(), name.trim_end_matches(".jsonl").to_string())));
     }
     let mut about = Value::Null;
     lines(path, 0, |_, line| {
@@ -224,7 +235,7 @@ fn whose(path: &Path) -> Result<Option<(&'static str, String)>> {
     let by_person = about["parent_thread_id"].is_null()
         && about["source"]["subagent"].is_null()
         && matches!(about["thread_source"].as_str(), None | Some("user"));
-    Ok(about["id"].as_str().filter(|_| by_person).map(|id| ("Codex", id.to_string())))
+    Ok(about["id"].as_str().filter(|_| by_person).map(|id| ("Codex".into(), id.to_string())))
 }
 
 /// Chats that Codex copied from other programs carry the time of the copy, so they are left out.
@@ -352,14 +363,14 @@ pub(crate) fn parts(content: &Value) -> String {
 fn message(source: &str, line: &str) -> Option<Message> {
     // Most lines are tool output, so look before parsing.
     let wanted = match source {
-        "Claude" => line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\""),
-        _ => line.contains("\"UserMessage\"") || line.contains("\"AgentMessage\""),
+        "Codex" => line.contains("\"UserMessage\"") || line.contains("\"AgentMessage\""),
+        _ => line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\""),
     };
     if !wanted {
         return None;
     }
     let v: Value = serde_json::from_str(line).ok()?;
-    let (person, text) = if source == "Claude" {
+    let (person, text) = if source != "Codex" {
         if ["isSidechain", "isMeta", "isCompactSummary"].iter().any(|k| v[k] == true) {
             return None;
         }
@@ -426,7 +437,7 @@ fn messages(s: &Stretch) -> Result<(String, Vec<Message>)> {
 }
 
 /// Messages as lines for the model, and how many of them fit into one question.
-fn numbered(all: &[Message]) -> (String, usize) {
+fn numbered(all: &[Message], others: &str) -> (String, usize) {
     let mut text = String::new();
     for (i, m) in all.iter().enumerate() {
         // What an agent says last, before the person writes again, tells what came of it.
@@ -436,7 +447,7 @@ fn numbered(all: &[Message]) -> (String, usize) {
             words += " ...";
         }
         let when = DateTime::from_timestamp(m.time, 0).unwrap_or_default().with_timezone(&Local);
-        let line = format!("#{} [{}] {}: {words}\n", i + 1, when.format("%H:%M"), if m.person { "Person" } else { "Agent" });
+        let line = format!("#{} [{}] {}: {words}\n", i + 1, when.format("%H:%M"), if m.person { "Person" } else { others });
         if text.len() + line.len() > PART && i > 0 {
             return (text, i);
         }
@@ -512,7 +523,7 @@ pub async fn list(store: &Store, config: &Config, conversation: &str) -> Result<
     let upto = all.last().map_or(0, |m| m.time);
     let mut tasks = Vec::new();
     while all.iter().any(|m| m.person) {
-        let (text, used) = numbered(&all);
+        let (text, used) = numbered(&all, "Agent");
         let rules = format!("You read a person's conversation with a coding agent.\n{TASKS}Messages are numbered. Answer only with JSON: {{\"tasks\":[]}}");
         let answer = model::ask(store, &rules, &format!("{}{text}", asked(&tasks)), &[]).await?;
         for t in told(conversation, &tasks, &answer["tasks"], &all[..used]) {
@@ -525,8 +536,18 @@ pub async fn list(store: &Store, config: &Config, conversation: &str) -> Result<
     store.list(conversation, upto, &tasks)
 }
 
+/// Other apps hold conversations between people.
+fn by_agent(source: &str) -> bool {
+    ["T3 Code", "Codex", "Claude"].contains(&source)
+}
+
 fn allowed(config: &Config, s: &Stretch) -> bool {
-    config.reads(if s.source == "T3 Code" { "t3" } else if s.source == "Codex" { "codex" } else { "claude" })
+    match s.source.as_str() {
+        "T3 Code" => config.reads("t3"),
+        "Codex" => config.reads("codex"),
+        "Claude" => config.reads("claude"),
+        _ => true,
+    }
 }
 
 // ---- Splitting a stretch into entries ----
@@ -546,7 +567,8 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     // The file was moved or deleted. If it was moved, looking for files gives this stretch its new place.
     let Some((project, mut all)) = found else { return store.tried(&s.key, now() + 6 * 3600) };
 
-    let (text, used) = numbered(&all);
+    let agent = by_agent(&s.source);
+    let (text, used) = numbered(&all, if agent { "Agent" } else { "Other" });
     let after = all.get(used).map(|m| m.time);
     all.truncate(used);
     let done = if after.is_some() { all.last().map_or(s.last, |m| m.time) } else { s.last };
@@ -557,7 +579,7 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
     let conversation = format!("{}:{}", s.source, s.conversation);
     // Old conversations get their list only when someone asks for it. One that goes on has to be read from its beginning first.
     let mut listed = store.listed(&conversation)?;
-    if !listed && person && s.last > now() - LISTED {
+    if !listed && agent && person && s.last > now() - LISTED {
         let new = s.tail <= s.start && store.stretches(&conversation)?.first().is_none_or(|first| first.key == s.key);
         if !new {
             list(store, config, &conversation).await?;
@@ -594,6 +616,9 @@ async fn read(store: &Store, config: &Config, s: Stretch) -> Result<()> {
 /// The entries of these messages, and what has changed in the list of tasks if there is one.
 async fn split(store: &Store, project: &str, text: &str, all: &[Message], s: &Stretch, tasks: Option<&[Task]>) -> Result<(Vec<Entry>, Value)> {
     let mut rules = format!("{PROMPT}\n{}", model::names(store)?);
+    if !by_agent(&s.source) {
+        rules += &format!("\n{}", OTHERS.replace("{app}", &s.source));
+    }
     if tasks.is_some() {
         rules += &format!("\nThen the second part of the answer. {TASKS}Put these into the same JSON: {{\"entries\":[],\"tasks\":[]}}");
     }

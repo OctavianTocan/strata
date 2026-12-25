@@ -14,6 +14,7 @@ mod screen;
 #[cfg(target_os = "macos")]
 mod screen_mac;
 mod setup;
+mod sources;
 mod store;
 mod work;
 
@@ -29,6 +30,8 @@ strata phones         list paired phones
 strata forget <name>  stop a phone from connecting
 strata status         show what is working and what needs attention
 strata import <file>  add entries from a file, one JSON object per line
+strata connect <address>  read messages, meetings and mail through your Executor
+strata disconnect     stop reading other apps
 strata login          sign in with ChatGPT again
 strata logout         sign out of ChatGPT
 strata uninstall      stop and remove the program, keep the timeline
@@ -59,6 +62,11 @@ async fn main() -> Result<()> {
             None => bail!("name a file with one JSON object per line: id, start, end, title, summary, project, category, source"),
         },
         "status" => setup::status(),
+        "connect" => match args.get(1) {
+            Some(address) => sources::connect(address).await,
+            None => bail!("name the address of your Executor, such as https://executor.sh/mcp"),
+        },
+        "disconnect" => sources::disconnect(),
         "login" => chatgpt::login().await,
         "logout" => chatgpt::logout().await,
         "uninstall" => setup::uninstall(),
@@ -118,6 +126,7 @@ async fn everything(store: Arc<Store>, config: Arc<Config>) -> Result<()> {
         link::serve(store.clone(), config.clone()),
         screen::watch(store.clone(), config.clone()),
         conversations::watch(store.clone(), config.clone()),
+        sources::watch(store.clone(), config.clone()),
         memory::watch(store.clone()),
         work::watch(store.clone()),
         home::watch(store.clone()),
