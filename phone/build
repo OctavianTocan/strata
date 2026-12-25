@@ -18,7 +18,7 @@ sed -e "s|@ID@|${ID:-com.octaviantocan.strata}|g" -e "s|@LABEL@|${LABEL:-Strata}
     -e "s|@NUMBER@|${NUMBER:-1}|" -e "s|@NAME@|${NAME:-dev}|" -e "s|@UPDATES@|${UPDATES:-}|" \
     AndroidManifest.xml > "$out/AndroidManifest.xml"
 rm -f "$out"/apk/*.apk
-"$tool/bin/rune" android build --release --abi arm64-v8a --strip symbols --minify --proguard-rules rules.pro --lib-name strata \
+"$tool/bin/rune" android build --release --abi arm64-v8a --strip symbols --compress-native-libs --minify --proguard-rules rules.pro --lib-name strata \
     --android-manifest "$out/AndroidManifest.xml" --res res --source kotlin \
     --min-sdk 33 --target-dir "$out" --out-dir "$out/apk"
 mv "$out"/apk/*.apk "$out/strata.apk"
