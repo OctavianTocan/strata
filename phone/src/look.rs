@@ -70,11 +70,6 @@ looks! {
     rim WHITE.alpha(0.90), WHITE.alpha(0.26);
     pill rgb(0xF7E6DB), rgb(0x7C4F38);
     pill_low rgb(0xE7CCBC), rgb(0x523121);
-    find rgb(0xD88254), rgb(0xFFEBD8);
-    find_mid rgb(0xA75B37), rgb(0xE79D77);
-    find_low rgb(0x75341B), rgb(0xAE532B);
-    on_find rgb(0xFFFFFF), rgb(0x2B1408);
-    glow rgb(0x8A4A2A).alpha(0.30), rgb(0xE79D77).alpha(0.22);
     sheet WHITE.alpha(0.74), rgb(0x2F2B27).alpha(0.66);
     scrim BLACK.alpha(0.32), BLACK.alpha(0.56);
     lift rgb(0x38281C).alpha(0.12), BLACK.alpha(0.50);

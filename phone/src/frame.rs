@@ -15,7 +15,7 @@ use crate::look::{self, Dated, Look, look, duration};
 use crate::meet;
 use crate::projects::{since, history, one, projects, tools, trail};
 use crate::record::{Record, day_of};
-use crate::search::{menu, search, tune};
+use crate::search::{menu, search, seek, tune};
 use crate::sheets;
 use crate::side::{Shelf, behind, side};
 use crate::state::{Cut, HOME, Head, LISTS, Leaf, PAGER, PROJECTS, Page, RISE, SMALL, Sheet, State, TIMELINE, WAY};
@@ -235,8 +235,9 @@ fn tabs(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Re
         )
         .child(still(pager.absolute(0.0, 0.0), seeking))
         .child(still(heads(s, look, room, record), seeking))
+        .child(still(seek(s, look, room), seeking))
         .children(search(s, look, room, typing, record))
-        .children(tune(s, look, room))
+        .child(tune(s, look, room))
         .child(way.pin(Some(room.side), Some(room.top + 6.0), None, None).on_press(|s: &mut State, tx: &mut Tx| if s.search.is_some() { s.look_for(false) } else { s.shelve(true, tx) }))
         .children(menu(s, look, room, record));
     under(page, room, !s.pile.is_empty())
