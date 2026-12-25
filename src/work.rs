@@ -62,13 +62,13 @@ fn pictures() -> String {
 const NAMES: &str = "\
 A project has its everyday name of one to three words, the way the person would write it on a list of what they are busy with: with a capital letter at \
 the beginning and spaces between the words. It is never the name of a folder, only what that stands for: \"garden-planner-v2\" is \"Garden planner\", \
-\"thesis_final\" is \"Thesis\". A product, a site, a course or a company is written the way it writes itself. \"about\" says in up to twelve plain \
+\"thesis_final\" is \"Thesis\", \"pdf-tools\" is \"PDF tools\". A product, a site, a course or a company is written the way it writes itself. \"about\" says in up to twelve plain \
 words what the project is, like the line below the name of an app in a store: \"An app that plans a vegetable garden over the year\", \"The search for \
 a flat closer to work\". It is one thought and never a list, neither of parts nor of what was done, and it leaves out the name of the \
 project and of folders.";
 
 /// Which version of the rules above the names follow. With a higher number every project is looked at once more.
-const RULES: i64 = 1;
+const RULES: i64 = 2;
 
 const NAME: &str = "\
 You give a person's projects the names and descriptions they would choose themselves.
