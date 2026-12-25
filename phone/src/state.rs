@@ -498,7 +498,11 @@ impl State {
         self.wide &= on && self.search.is_some();
         self.menu = false;
         self.search = on.then(|| TextEdit::new(""));
-        if !on {
+        if on {
+            // A page that lies on top, such as a project, would hide it.
+            self.pile.clear();
+            self.picked.clear();
+        } else {
             // Home can only be narrowed down while something is searched there.
             self.sieves[HOME] = Sieve::default();
         }
