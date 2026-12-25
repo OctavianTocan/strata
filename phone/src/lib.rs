@@ -1,6 +1,8 @@
 //! Strata on the phone: one timeline of what the person did on all their computers.
 
 mod base;
+#[cfg(not(target_arch = "wasm32"))]
+mod book;
 mod chat;
 mod computers;
 mod days;

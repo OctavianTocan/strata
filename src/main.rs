@@ -1,4 +1,6 @@
 //! Strata turns screen activity and coding conversations into one timeline for your phone.
+#[path = "../phone/src/book.rs"]
+mod book;
 mod chat;
 mod chatgpt;
 mod config;
