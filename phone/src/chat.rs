@@ -486,7 +486,7 @@ fn held(look: &'static Look, room: Room, chat: &Chat, i: usize, y: f32) -> Optio
 
 /// One message as text in which words can be picked out.
 pub fn picking(look: &'static Look, said: &str) -> El {
-    let said = text(plain(said).trim().to_string()).font(look::SAID).color(look.ink).w_full().wrap().selectable(true);
+    let said = text(plain(said).trim().to_string()).font(look::SAID).color(look.ink).w_full().wrap().selectable(true).selection_color(look.primary.alpha(0.28));
     col().w_full().px(20.0).pb(24.0).child(said)
 }
 
@@ -558,7 +558,7 @@ fn field(look: &'static Look, room: Room, find: &Find) -> El {
         .label("Find in chat")
         .placeholder("Find in chat", look.soft)
         .color(look.ink)
-        .caret_color(look.primary)
+        .caret_color(look.primary).selection_color(look.primary.alpha(0.28))
         .single_line()
         .enter_key_hint(EnterKeyHint::Search)
         .on_edit_opt(|s: &mut State| s.reader.find.as_mut().map(|find| &mut find.words))

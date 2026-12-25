@@ -298,7 +298,7 @@ fn foot(s: &State, look: &Look) -> El {
                     .label("Search")
                     .placeholder("Search", look.soft)
                     .color(look.ink)
-                    .caret_color(look.primary)
+                    .caret_color(look.primary).selection_color(look.primary.alpha(0.28))
                     .grow(1.0)
                     .single_line()
                     .enter_key_hint(EnterKeyHint::Search)

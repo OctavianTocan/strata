@@ -212,7 +212,7 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
                 .label(hint)
                 .placeholder("Search", look.soft)
                 .color(look.ink)
-                .caret_color(look.primary)
+                .caret_color(look.primary).selection_color(look.primary.alpha(0.28))
                 .grow(1.0)
                 .single_line()
                 .enter_key_hint(if s.tab == PROJECTS { EnterKeyHint::Search } else { EnterKeyHint::Go })
