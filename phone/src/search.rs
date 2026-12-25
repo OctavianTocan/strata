@@ -14,7 +14,7 @@ use crate::icons;
 use crate::look::{self, Dated, Look, clock};
 use crate::projects::{groups, lately};
 use crate::record::{Day, Piece, Project, Record, day_of};
-use crate::state::{PROJECTS, Page, RISE, State, TIMELINE};
+use crate::state::{HOME, PROJECTS, Page, State, TIMELINE};
 use crate::store::Entry;
 
 /// Where something was recorded.
@@ -174,7 +174,7 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
     };
 
     let some = !field.text.is_empty();
-    let wide = room.width - 2.0 * room.side - 2.0 * (44.0 + 8.0);
+    let wide = room.width - 2.0 * room.side - (44.0 + 8.0) - BESIDE;
     let hint = match s.tab {
         TIMELINE => "Search the timeline",
         PROJECTS => "Search projects",
@@ -182,14 +182,14 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
     };
     let pill = row()
         .key("search pill")
-        .pin(None, Some(room.top + 6.0), Some(room.side + 44.0 + 8.0), None)
+        .pin(None, Some(room.top + 6.0), Some(room.side + BESIDE), None)
         .animated_width(if s.wide { wide } else { 44.0 }, swift(0.3))
         .h(44.0)
         .pl(14.0)
         .gap(12.0)
         .center_y()
-        .radius(22.0)
-        .clip_rounded(22.0)
+        .corners([22.0, INNER, INNER, 22.0])
+        .clip_corners([22.0, INNER, INNER, 22.0])
         .fill(look.card)
         .border(if some { 2.0 } else { 1.0 }, if some { look.primary } else { look.rim })
         .on_mount(|s: &mut State, _: &mut Tx| s.wide = true)
@@ -198,7 +198,7 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
             text_input(field, look::BODY_LARGE)
                 .key(FIELD)
                 .label(hint)
-                .placeholder(hint, look.soft)
+                .placeholder("Search", look.soft)
                 .color(look.ink)
                 .caret_color(look.primary)
                 .grow(1.0)
@@ -210,7 +210,12 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
                         hits[at].open(s, tx);
                     }
                 })
-                .on_mount(|_: &mut State, tx: &mut Tx| tx.focus_when_shown(FIELD, false)),
+                .on_mount(|s: &mut State, tx: &mut Tx| {
+                    // Who only chose what to see on Home wants to see it, and not the keyboard.
+                    if s.tab != HOME || !s.sieves[HOME].works() {
+                        tx.focus_when_shown(FIELD, false);
+                    }
+                }),
         )
         .children(some.then(|| {
             el().key("search clear")
@@ -258,20 +263,25 @@ pub fn line(look: &Look, words: &Words, before: Option<El>, name: &str, by: Opti
         .children(after)
 }
 
-/// The button for what a page shows. Home has nothing to narrow down but what is searched there.
-pub fn tune(s: &State, look: &Look, room: Room) -> Option<El> {
-    if s.tab == crate::state::HOME && s.search.is_none() {
-        return None;
-    }
-    let button = round(s, look, "tune", "Filter", &icons::TUNE, s.menu);
+/// How far the search's right end is from the filter's, and how round the ends are where the two meet.
+const BESIDE: f32 = 44.0 + 2.0;
+const INNER: f32 = 8.0;
+
+/// The button for the search. It becomes the field for the words.
+pub fn seek(s: &State, look: &Look, room: Room) -> El {
+    let outer = if s.touch.on("search") { 14.0 } else { 22.0 };
+    round(s, look, "search", "Search", &icons::SEARCH, false)
+        .corners([outer, INNER, INNER, outer])
+        .pin(None, Some(room.top + 6.0), Some(room.side + BESIDE), None)
+        .on_press(|s: &mut State, _: &mut Tx| s.look_for(true))
+}
+
+/// The button for what a page shows, joined to the search.
+pub fn tune(s: &State, look: &Look, room: Room) -> El {
+    let outer = if s.menu || s.touch.on("tune") { 14.0 } else { 22.0 };
+    let button = round(s, look, "tune", "Filter", &icons::TUNE, s.menu).corners([INNER, outer, outer, INNER]);
     let button = if s.sieves[s.tab].works() && !s.menu { button.fill(look.pale) } else { button };
-    Some(
-        button
-            .pin(None, Some(room.top + 6.0), Some(room.side), None)
-            .transition(Transition::scale(0.6).combined(Transition::opacity()))
-            .transition_motion(swift(0.2), swift(0.15))
-            .on_press(|s: &mut State, _: &mut Tx| s.menu = !s.menu),
-    )
+    button.pin(None, Some(room.top + 6.0), Some(room.side), None).on_press(|s: &mut State, _: &mut Tx| s.menu = !s.menu)
 }
 
 /// What the page can be narrowed down to, on a card under its button.
@@ -354,6 +364,10 @@ impl State {
     fn sift(&mut self, new: Sieve, tx: &mut Tx) {
         self.menu = false;
         if self.sieves[self.tab] != new {
+            // Home has nothing to narrow down but what is searched there.
+            if self.tab == HOME && self.search.is_none() {
+                self.look_for(true);
+            }
             self.sieves[self.tab] = new;
             let list = if self.search.is_some() { LIST } else { crate::state::LISTS[self.tab] };
             tx.scroll_to_instant(list, 0.0, 0.0);

@@ -1,7 +1,7 @@
-//! The bar at the foot: three tabs on a pane of glass, and a round button for the search beside it.
+//! The bar at the foot: three tabs on a pane of glass.
 
 use std::cell::Cell;
-use std::f32::consts::{FRAC_PI_4, PI};
+use std::f32::consts::PI;
 
 use rune::{Color, El, LiveShape, Shape, Tx, el, icon, row, text};
 
@@ -35,9 +35,7 @@ pub fn dock(s: &State, look: &Look, room: Room) -> El {
         .key("dock")
         .pin(Some(0.0), None, Some(0.0), Some(room.below + 4.0))
         .justify_center()
-        .gap(12.0)
         .child(tabs(s, look))
-        .child(search(s, look))
 }
 
 fn tabs(s: &State, look: &Look) -> El {
@@ -156,20 +154,4 @@ fn graded(shape: Shape, [left, top, width, height]: [f32; 4], upper: Color, lowe
         colors.extend([upper.mix(lower, ((a[1] + c[1]) / 2.0 - top) / height); 2]);
     }
     shape.rounded_rect([left, top, width, height], round, upper.mix(lower, 0.5)).triangles(points, colors)
-}
-
-fn search(s: &State, look: &Look) -> El {
-    let on = s.touch.on("search");
-    el().touched("search")
-        .role("button")
-        .label("Search")
-        .size(HEIGHT, HEIGHT)
-        .center()
-        .radius(if on { 20.0 } else { HEIGHT / 2.0 })
-        .linear_gradient(FRAC_PI_4 * 3.0, vec![(0.0, look.find), (0.5, look.find_mid), (1.0, look.find_low)])
-        .border(1.0, look.rim)
-        .motion(MOVE_FAST)
-        .shadow(6.0, 18.0, look.glow)
-        .on_press(|s: &mut State, _: &mut Tx| s.look_for(true))
-        .child(icon(&icons::SEARCH, 24.0).color(look.on_find))
 }
