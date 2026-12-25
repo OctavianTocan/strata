@@ -15,7 +15,7 @@ use tokio::sync::watch;
 pub const NOWHERE: &str = "-";
 
 /// Each step brings the file from one version to the next. The last version is the number of steps.
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     "create table host (id text primary key, relay text not null, token text not null, name text not null, have integer not null, seen integer not null, status text not null);
      create table entry (host text not null, id text not null, start integer not null, end integer not null, title text not null, summary text not null, project text not null, category text not null, source text not null, primary key (host, id));
      create index entry_start on entry (start);
@@ -34,6 +34,7 @@ const STEPS: [&str; 5] = [
     // An app without this table skipped the tasks, so the computers send everything once more.
     "create table task (host text not null, id text not null, text text not null, state text not null, asked integer not null, at integer not null, primary key (host, id));
      update host set have = 0;",
+    "alter table host add column at text not null default '';",
 ];
 
 /// One recording.
@@ -162,6 +163,8 @@ pub struct Step {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Host {
     pub id: String,
+    /// Where it was the last time, so that the first call can go there.
+    pub at: Vec<std::net::SocketAddr>,
     pub relay: String,
     pub token: String,
     pub name: String,
@@ -342,11 +345,12 @@ impl Store {
     }
 
     pub fn hosts(&self) -> Result<Vec<Host>> {
-        Ok(list(&self.db(), "select id, relay, token, name, have, seen, status from host order by name", [], |row| {
+        Ok(list(&self.db(), "select id, relay, token, name, have, seen, status, at from host order by name", [], |row| {
             let said: Said = serde_json::from_str(&row.get::<_, String>(6)?).unwrap_or_default();
             let next = said.next.into_iter().map(|step| Step { title: plain(&step.title), why: plain(&step.why), ..step }).collect();
             Ok(Host {
                 id: row.get(0)?,
+                at: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
                 relay: row.get(1)?,
                 token: row.get(2)?,
                 name: row.get(3)?,
@@ -469,8 +473,8 @@ impl Store {
     pub fn add(&self, host: &Host) -> Result<()> {
         self.change(|db| {
             db.execute(
-                "insert into host values (?, ?, ?, ?, 0, 0, '') on conflict (id) do update set relay = excluded.relay, token = excluded.token, name = excluded.name",
-                params![host.id, host.relay, host.token, host.name],
+                "insert into host values (?, ?, ?, ?, 0, 0, '', ?) on conflict (id) do update set relay = excluded.relay, token = excluded.token, name = excluded.name, at = excluded.at",
+                params![host.id, host.relay, host.token, host.name, serde_json::to_string(&host.at).unwrap_or_default()],
             )
             .map(drop)
         })
@@ -505,6 +509,9 @@ impl Store {
                 if let Some(status) = &line.status {
                     let name = status["name"].as_str().unwrap_or_default();
                     db.execute("update host set status = ?1, name = ?2 where id = ?3", params![status.to_string(), name, host])?;
+                    if status["at"].is_array() {
+                        db.execute("update host set at = ?1 where id = ?2", params![status["at"].to_string(), host])?;
+                    }
                 }
                 let rows = [("entry", &line.entry), ("work", &line.work), ("project", &line.project), ("task", &line.task)];
                 let Some((table, row)) = rows.into_iter().find_map(|(table, row)| Some((table, row.as_ref()?))) else { continue };

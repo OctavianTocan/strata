@@ -127,7 +127,10 @@ fn notices(s: &State, record: &Record) -> Vec<(String, String)> {
         if s.lines.refused.contains(&host.id) {
             all.push((format!("{name} no longer knows this {}", HOW.place), String::from("Add it again to see its new entries.")));
         } else if s.waited && !s.lines.connected.contains(&host.id) && host.seen + 3600 < s.now {
-            all.push((format!("{name} is out of reach"), format!("Last connected {}. New entries arrive when it is awake.", ago(host.seen, s.now))));
+            all.push((format!("{name} is out of reach"), match host.seen {
+                0 => String::from("New entries arrive when it is awake."),
+                seen => format!("Last connected {}. New entries arrive when it is awake.", ago(seen, s.now)),
+            }));
         } else {
             for text in &host.trouble {
                 // The same trouble on several computers, like a used-up ChatGPT limit, is one notice.

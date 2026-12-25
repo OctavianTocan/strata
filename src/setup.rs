@@ -47,15 +47,9 @@ pub async fn setup() -> Result<()> {
     let own = |c: fn(&Config) -> &String| old.as_ref().map(c).cloned();
     let host = run("uname", &["-n"]).unwrap_or_default().trim().trim_end_matches(".local").to_string();
     let name = ask("\nName of this computer on your phone", &own(|c| &c.name).unwrap_or(host))?;
-    // A build for a group of people can carry its relay, so that nobody has to type it.
-    let relay = match own(|c| &c.relay).or(option_env!("STRATA_RELAY").map(str::to_string)) {
-        Some(relay) => relay,
-        None => ask("Address of your relay, such as https://relay.example.com", "")?,
-    };
-    let relay_token = match own(|c| &c.relay_token).or(option_env!("STRATA_RELAY_TOKEN").map(str::to_string)) {
-        Some(token) => token,
-        None => ask("Its access token", "")?,
-    };
+    // Strata needs no server. A build for a group of people who have a relay can carry it.
+    let relay = own(|c| &c.relay).or(option_env!("STRATA_RELAY").map(str::to_string)).unwrap_or_default();
+    let relay_token = own(|c| &c.relay_token).or(option_env!("STRATA_RELAY_TOKEN").map(str::to_string)).unwrap_or_default();
 
     let programs = conversations::available();
     let mut chosen = Vec::new();

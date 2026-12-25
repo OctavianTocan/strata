@@ -603,6 +603,12 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn phone_ids(&self) -> Result<Vec<String>> {
+        let db = self.db.lock().unwrap();
+        let ids = db.prepare("select id from phone")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(ids)
+    }
+
     pub fn add_phone(&self, id: &str, name: &str) -> Result<()> {
         self.db.lock().unwrap().execute("insert or replace into phone values (?1, ?2, ?3)", params![id, name, now()])?;
         Ok(())

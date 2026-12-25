@@ -1,5 +1,8 @@
-//! The lines to the computers: from device to device, with our own relay for when they can't see each other.
+//! The lines to the computers: from device to device. When a computer isn't where it was, both look for each other in the
+//! address book. A relay is only used when the person has one, and by browsers, which can't call another device.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::book::{self, Book, Page};
 use crate::store::{Host, Line, Store, Wanted, Wish};
 use anyhow::{Context as _, Result, bail};
 use iroh::{
@@ -16,6 +19,8 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, watch};
+#[cfg(not(target_arch = "wasm32"))]
+use {iroh::EndpointId, std::net::SocketAddr};
 
 const PROTOCOL: &[u8] = b"strata/1";
 
@@ -38,7 +43,8 @@ impl Invite {
         said.retain(|_, value| !value.is_empty());
         let host = Host {
             id: said.remove("id")?,
-            relay: said.remove("relay").filter(|relay| relay.starts_with("https://"))?,
+            at: said.remove("at").unwrap_or_default().split(',').filter_map(|at| at.parse().ok()).collect(),
+            relay: said.remove("relay").filter(|relay| relay.starts_with("https://")).unwrap_or_default(),
             token: said.remove("token").unwrap_or_default(),
             name: said.remove("name").unwrap_or("Computer".into()),
             ..Host::default()
@@ -72,6 +78,87 @@ pub struct Link {
     halted: Notify,
     /// Only one endpoint at a time: two with the same key would push each other off the relay.
     seat: tokio::sync::Mutex<()>,
+}
+
+/// The ways to the computers.
+struct Way {
+    near: Endpoint,
+    /// Only opened when a computer isn't where it was the last time.
+    #[cfg(not(target_arch = "wasm32"))]
+    far: tokio::sync::Mutex<HashMap<String, Endpoint>>,
+}
+
+impl Way {
+    async fn close(&self) {
+        _ = timeout(seconds(2), self.near.close()).await;
+        #[cfg(not(target_arch = "wasm32"))]
+        for far in std::mem::take(&mut *self.far.lock().await).values() {
+            _ = timeout(seconds(2), far.close()).await;
+        }
+    }
+}
+
+/// A line of its own, of which this phone knows how the router shows it to others.
+#[cfg(not(target_arch = "wasm32"))]
+struct Far {
+    endpoint: Endpoint,
+    book: Book,
+    at: Vec<SocketAddr>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Far {
+    async fn open(key: SecretKey) -> Result<Self> {
+        let (endpoint, at, keepers) = book::line(key, PROTOCOL, &[]).await?;
+        Ok(Self { endpoint, book: Book::open(&keepers).await?, at })
+    }
+
+    /// Tells the computer where this phone is, and calls it until both routers let the call through. `near` is for a computer
+    /// that anyone can call. This line waits until the computer has called first and says so on its page:
+    /// some routers move a computer to another port when a stranger has already knocked on its own.
+    async fn call(&self, near: &Endpoint, key: &SecretKey, host: &Host, code: Option<&str>) -> Result<Connection> {
+        let theirs: EndpointId = host.id.parse()?;
+        let me = key.public();
+        let (mine, page) = match code {
+            Some(code) => (Page::new(&book::code(code), b"phone"), Page::new(&book::code(code), b"computer")),
+            None => {
+                let secret = book::secret(key, &theirs);
+                (Page::new(&secret, me.as_bytes()), Page::new(&secret, theirs.as_bytes()))
+            }
+        };
+        let known = (!host.at.is_empty()).then(|| host.at.iter().fold(EndpointAddr::new(theirs), |there, at| there.with_ip_addr(*at)));
+        let plain = async {
+            let mut there = known;
+            loop {
+                there = self.book.read(&page).await.map(|found| found.at).or(there);
+                if let Some(there) = there.clone()
+                    && let Ok(Ok(line)) = timeout(seconds(5), near.connect(there, PROTOCOL)).await
+                {
+                    return line;
+                }
+                sleep(seconds(1)).await;
+            }
+        };
+        let met = async {
+            let asked = loop {
+                if let Ok(when) = self.book.write(&mine, me, &self.at, 0).await {
+                    break when;
+                }
+                sleep(seconds(1)).await;
+            };
+            loop {
+                if let Some(found) = self.book.read(&page).await
+                    && found.answers == asked
+                    && let Ok(Ok(line)) = timeout(seconds(10), self.endpoint.connect(found.at, PROTOCOL)).await
+                {
+                    return line;
+                }
+                sleep(seconds(1)).await;
+            }
+        };
+        let any = async { tokio::select! { line = plain => line, line = met => line } };
+        timeout(seconds(60), any).await.context("no answer")
+    }
 }
 
 /// Which lines to hold, and what must be said on them right away.
@@ -111,14 +198,19 @@ impl Link {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn endpoint(&self, hosts: &[Host]) -> Result<Endpoint> {
+    async fn way(&self, hosts: &[Host]) -> Result<Arc<Way>> {
         let relay = |host: &Host| -> Result<RelayConfig> {
             let relay = RelayConfig::new(host.relay.parse()?, Some(RelayQuicConfig::new(7842)));
             Ok(if host.token.is_empty() { relay } else { relay.with_auth_token(&*host.token) })
         };
-        let relays = hosts.iter().map(relay).collect::<Result<RelayMap>>()?;
+        let relays = hosts.iter().filter(|host| !host.relay.is_empty()).map(relay).collect::<Result<RelayMap>>()?;
+        let relays = if relays.is_empty() { RelayMode::Disabled } else { RelayMode::Custom(relays) };
         let key = SecretKey::from_bytes(&self.store.key()?);
-        Ok(Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(relays)).secret_key(key).bind().await?)
+        Ok(Arc::new(Way {
+            near: Endpoint::builder(presets::Minimal).relay_mode(relays).secret_key(key).bind().await?,
+            #[cfg(not(target_arch = "wasm32"))]
+            far: Default::default(),
+        }))
     }
 
     fn told(&self, hosts: &[Host]) -> Result<Told> {
@@ -137,8 +229,8 @@ impl Link {
                 continue;
             }
             let seat = self.seat.lock().await;
-            let (endpoint, told) = match (self.endpoint(&hosts).await, self.told(&hosts)) {
-                (Ok(endpoint), Ok(told)) => (endpoint, told),
+            let (way, told) = match (self.way(&hosts).await, self.told(&hosts)) {
+                (Ok(way), Ok(told)) => (way, told),
                 (Err(error), _) | (_, Err(error)) => {
                     log::warn!("no line: {error:#}");
                     drop(seat);
@@ -148,7 +240,7 @@ impl Link {
             };
             let mut all = JoinSet::new();
             for host in hosts {
-                all.spawn(self.clone().hold(endpoint.clone(), host));
+                all.spawn(self.clone().hold(way.clone(), host));
             }
             loop {
                 tokio::select! {
@@ -162,16 +254,19 @@ impl Link {
             for id in std::mem::take(&mut *self.open()).keys() {
                 _ = self.store.seen(id);
             }
-            _ = timeout(seconds(2), endpoint.close()).await;
+            way.close().await;
             self.lines.send_modify(|lines| lines.connected.clear());
         }
     }
 
     /// Holds the line to one computer, and opens it again whenever it breaks.
-    async fn hold(self: Arc<Self>, endpoint: Endpoint, host: Host) {
+    async fn hold(self: Arc<Self>, way: Arc<Way>, mut host: Host) {
         let mut pause = 1;
         loop {
-            let end = self.talk(&endpoint, &host, None, None).await;
+            let end = self.talk(&way, &host, None, None).await;
+            if let Some(now) = self.store.hosts().unwrap_or_default().into_iter().find(|now| now.id == host.id) {
+                host = now;
+            }
             if self.open().remove(&host.id).is_some() {
                 pause = 1;
                 _ = self.store.seen(&host.id);
@@ -188,11 +283,54 @@ impl Link {
         }
     }
 
+    /// Calls a computer: where it was the last time, then wherever it is now.
+    async fn reach(&self, way: &Way, host: &Host, code: Option<&str>) -> Result<Connection> {
+        let mut there = EndpointAddr::new(host.id.parse()?);
+        for at in &host.at {
+            there = there.with_ip_addr(*at);
+        }
+        if !host.relay.is_empty() {
+            there = there.with_relay_url(host.relay.parse()?);
+        }
+        let patience = seconds(if host.relay.is_empty() { 3 } else { 20 });
+        let near = match there.is_empty() {
+            true => None,
+            false => timeout(patience, way.near.connect(there, PROTOCOL)).await.ok().and_then(Result::ok),
+        };
+        if let Some(line) = near {
+            return Ok(line);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            _ = code;
+            bail!("no answer")
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let key = SecretKey::from_bytes(&self.store.key()?);
+            // A new one for every try: a router may still remember the knocks of the last one.
+            // The book does not always open at the first try.
+            let mut far = Far::open(key.clone()).await;
+            for _ in 0..3 {
+                if far.is_ok() {
+                    break;
+                }
+                sleep(seconds(1)).await;
+                far = Far::open(key.clone()).await;
+            }
+            let far = far?;
+            let old = way.far.lock().await.insert(host.id.clone(), far.endpoint.clone());
+            if let Some(old) = old {
+                _ = timeout(seconds(2), old.close()).await;
+            }
+            far.call(&way.near, &key, host, code).await
+        }
+    }
+
     /// Opens a line to a computer and saves what it says: until it has been quiet for a while, or for as long as the line holds.
     /// With a code, it only asks the computer to know this phone. True when the computer said anything.
-    async fn talk(&self, endpoint: &Endpoint, host: &Host, code: Option<&str>, quiet: Option<Duration>) -> Result<bool> {
-        let address = EndpointAddr::new(host.id.parse()?).with_relay_url(host.relay.parse()?);
-        let line = timeout(seconds(20), endpoint.connect(address, PROTOCOL)).await.context("no answer")??;
+    async fn talk(&self, way: &Way, host: &Host, code: Option<&str>, quiet: Option<Duration>) -> Result<bool> {
+        let line = self.reach(way, host, code).await?;
         let (mut send, mut receive) = line.open_bi().await?;
         let mut hello = if host.wish.is_some() { self.store.news(&host.id)? } else { Default::default() };
         hello.insert("have".into(), self.store.have(&host.id).unwrap_or(0).into());
@@ -247,9 +385,9 @@ impl Link {
 
     async fn greet(&self, Invite { host, code }: &Invite) -> Result<()> {
         let _seat = self.seat.lock().await;
-        let endpoint = self.endpoint(slice::from_ref(host)).await?;
-        let known = self.talk(&endpoint, host, Some(code), Some(seconds(10))).await;
-        _ = timeout(seconds(2), endpoint.close()).await;
+        let way = self.way(slice::from_ref(host)).await?;
+        let known = self.talk(&way, host, Some(code), Some(seconds(10))).await;
+        way.close().await;
         if !known? {
             bail!("no answer");
         }
@@ -265,11 +403,11 @@ impl Link {
             return Ok(());
         }
         let _seat = self.seat.lock().await;
-        let endpoint = self.endpoint(&hosts).await?;
+        let way = self.way(&hosts).await?;
         let mut all = JoinSet::new();
         for host in hosts {
-            let (link, endpoint) = (self.clone(), endpoint.clone());
-            all.spawn(async move { link.talk(&endpoint, &host, None, Some(seconds(2))).await });
+            let (link, way) = (self.clone(), way.clone());
+            all.spawn(async move { link.talk(&way, &host, None, Some(seconds(2))).await });
         }
         tokio::select! {
             _ = async { while all.join_next().await.is_some() {} } => {}
@@ -279,7 +417,7 @@ impl Link {
         }
         all.shutdown().await;
         self.open().clear();
-        _ = timeout(seconds(2), endpoint.close()).await;
+        way.close().await;
         self.lines.send_modify(|lines| lines.connected.clear());
         Ok(())
     }

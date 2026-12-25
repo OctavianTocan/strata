@@ -7,7 +7,10 @@ use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}};
 pub struct Config {
     /// Shown on the phone next to entries from this computer.
     pub name: String,
+    /// A server that passes the lines on when two routers don't let them through. Not needed, and empty unless the person has one.
+    #[serde(default)]
     pub relay: String,
+    #[serde(default)]
     pub relay_token: String,
     /// Take screenshots (Mac only).
     pub screen: bool,

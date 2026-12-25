@@ -26,6 +26,10 @@ tokio = { version = "1", features = ["macros", "sync"] }
 url = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blake3 = "1.8"
+chacha20poly1305 = "0.11"
+futures-util = "0.3"
+n0-mainline = "0.7"
 rune = { git = "https://github.com/anomalyco/rune", branch = "dev" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
