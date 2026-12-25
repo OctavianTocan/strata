@@ -7,7 +7,7 @@ use chrono::{Datelike, Duration, NaiveDate};
 use rune::{El, Haptic, Icon, Transition, Tx, col, el, icon, row, text};
 
 use crate::base::base;
-use crate::feel::{Act, FADE, FADE_FAST, MOVE, MOVE_FAST, Press, about, folds, loader, mark, pane, quiet, round, twins};
+use crate::feel::{Act, FADE, FADE_FAST, Feel, MOVE, MOVE_FAST, Press, about, folds, loader, mark, pane, quiet, round, twins};
 use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Dated, Kind, Look, duration, span};
@@ -481,8 +481,12 @@ impl State {
 }
 
 /// What can be done with everything that is picked. It takes the place of the bar at the foot.
-pub fn tools(s: &State, look: &'static Look, record: &Record) -> El {
-    let all = row().h(64.0).px(6.0).items_center().motion(MOVE).child(pane(look, 32.0));
+pub fn tools(s: &State, look: &'static Look, room: Room, record: &Record) -> El {
+    row().pin(Some(0.0), None, Some(0.0), Some(room.below + 4.0)).justify_center().child(pickings(s, look, record))
+}
+
+fn pickings(s: &State, look: &'static Look, record: &Record) -> El {
+    let all = row().h(64.0).px(6.0).items_center().motion(MOVE).afloat(look).radius(32.0).child(pane(look, 32.0));
     if let Some(done) = &s.done {
         let undo = done.undo.clone();
         let button = row().touched("undo").role("button").h(48.0).px(16.0).center().radius(24.0).press(look.ink.alpha(0.07));
