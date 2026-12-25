@@ -163,7 +163,7 @@ fn field(s: &State, look: &Look, hint: &str, lines: (usize, usize), now: bool) -
         .label(hint)
         .placeholder(hint, look.muted)
         .color(look.ink)
-        .caret_color(look.primary)
+        .caret_color(look.primary).selection_color(look.primary.alpha(0.28))
         .w_full()
         .min_h(tall(lines.0))
         .max_h(tall(lines.1))
