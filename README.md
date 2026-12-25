@@ -51,7 +51,9 @@ The app runs on Android 13 or newer. Install it from the server that builds it, 
 
 The phone reaches your computer at home and on the go. A few mobile networks don't let two devices find each other at all. There, new entries arrive when the phone is back on Wi-Fi, or you add a relay.
 
-Strata also runs in a browser, which needs a server with a relay. `strata pair` then shows an address for it: open that, and the browser is paired like a phone. It keeps the timeline in its own storage, so other people who use the same browser can read it.
+The window on a Mac or a Linux computer shows that computer by itself. It can show others too: run `strata pair` on the other computer, then scan its code with the Mac's camera or paste the address it prints.
+
+Strata also runs in a browser, which needs a server with a relay. `strata pair` then shows an address for it: open that, scan the code with the browser's camera, or paste the address, and the browser is paired like a phone. It keeps the timeline in its own storage, so other people who use the same browser can read it.
 
 ## Server
 

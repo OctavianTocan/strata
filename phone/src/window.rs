@@ -30,7 +30,7 @@ pub fn meet() {
         let mut program = Command::new(home().ok()?.join(".local/bin/strata"));
         let mut pair = program.arg("pair").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         for line in BufReader::new(pair.stdout.take()?).lines().map_while(Result::ok) {
-            if let Some(at) = line.find("https://") {
+            if let Some(at) = line.find("https://").or(line.find("strata://")) {
                 base().met(line[at..].to_string(), true);
             }
         }

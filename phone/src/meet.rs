@@ -6,11 +6,11 @@ use std::sync::Arc;
 use rune::time::Instant;
 use std::time::Duration;
 
-use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, Icon, ImpactStrength, Sequence, Tx, col, el, icon, text};
+use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, Icon, ImpactStrength, Sequence, Tx, col, el, icon, row, text};
 use tokio::sync::oneshot;
 
 use crate::base::{ask, base};
-use crate::feel::{main, swap};
+use crate::feel::{Press, main, swap};
 use crate::frame::Room;
 use crate::icons;
 use crate::link::{self, Invite};
@@ -19,11 +19,13 @@ use crate::sheets::{HALF, TOP};
 use crate::state::{Sheet, State};
 use crate::store::Host;
 
-/// How a computer is added: a phone scans the code on its screen, everything else takes the address below the code.
+/// How a computer is added: by the code on its screen where there is a camera, or by the address below the code.
 pub struct How {
     pub first: &'static str,
     pub button: &'static str,
     pub picture: Option<&'static Icon>,
+    /// The address can be pasted as well.
+    pub either: bool,
     again: &'static str,
     once_more: &'static str,
     shows: &'static str,
@@ -36,18 +38,32 @@ pub const HOW: How = How {
     first: "Run strata pair on your computer, then scan the code it shows.",
     button: "Scan the code",
     picture: Some(&icons::QR_CODE_SCANNER),
+    either: false,
     again: "Run strata pair again on the computer and scan the new code.",
     once_more: "Scan again",
     shows: "What this computer records will show up on this phone.",
     place: "phone",
 };
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_arch = "wasm32", target_os = "macos"))]
 pub const HOW: How = How {
-    first: "Run strata pair on your computer, then open the address it shows.",
+    first: "Run strata pair on your computer, then scan the code it shows or paste the address below it.",
+    button: "Scan the code",
+    picture: Some(&icons::QR_CODE_SCANNER),
+    either: true,
+    again: "Run strata pair again on the computer and use the new code.",
+    once_more: "Scan again",
+    shows: "What this computer records will show up here.",
+    place: "app",
+};
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32", target_os = "macos")))]
+pub const HOW: How = How {
+    first: "Run strata pair on your computer, then paste the address it shows here.",
     button: "Paste the address",
     picture: None,
-    again: "Run strata pair again on the computer and open the new address.",
+    either: false,
+    again: "Run strata pair again on the computer and paste the new address.",
     once_more: "Paste the address",
     shows: "What this computer records will show up here.",
     place: "app",
@@ -55,11 +71,34 @@ pub const HOW: How = How {
 
 /// Asks for the code of a computer.
 pub fn add(s: &mut State, tx: &mut Tx) {
-    if cfg!(target_os = "android") {
-        return ask("scan");
-    }
+    #[cfg(target_os = "android")]
+    return ask("scan");
+    #[cfg(target_arch = "wasm32")]
+    return crate::page::look();
+    #[cfg(target_os = "macos")]
+    return crate::camera::look();
+    #[allow(unreachable_code)]
+    paste(s, tx);
+}
+
+/// Takes the address of a computer from the clipboard.
+pub fn paste(s: &mut State, tx: &mut Tx) {
     s.asked = true;
     tx.request_paste();
+}
+
+/// The second way, below the button for the camera.
+pub fn other(s: &State, look: &Look) -> El {
+    let on = s.touch.on("paste");
+    row()
+        .touched("paste")
+        .role("button")
+        .h(48.0)
+        .center()
+        .radius(24.0)
+        .fill(look.ink.alpha(if on { 0.08 } else { 0.0 }))
+        .child(text("Paste the address").font(look::LABEL_LARGE).color(look.primary))
+        .on_press(paste)
 }
 
 /// Takes an address that was pasted while nothing was being written.
@@ -88,6 +127,8 @@ pub enum Step {
     Used,
     /// What was pasted is something else.
     Wrong,
+    /// A browser can't call a computer that has no relay.
+    Apart,
     Silent,
 }
 
@@ -138,7 +179,8 @@ impl Meeting {
             Step::Offered => (format!("Connect to {name}?"), HOW.shows, Some("Connect")),
             Step::Going => (format!("Connecting to {name}"), "Keep Strata open for a moment.", None),
             Step::Used => (String::from("This code has been used"), HOW.again, Some(HOW.once_more)),
-            Step::Wrong => (String::from("That is not a Strata address"), "Run strata pair on the computer and copy the address it shows.", Some(HOW.once_more)),
+            Step::Wrong => (String::from("That is not a Strata address"), "Run strata pair on the computer and copy the address it shows.", Some("Paste the address")),
+            Step::Apart => (format!("A browser can’t reach {name}"), "Browsers can’t connect to another device by themselves. Strata’s app for phones, Macs and Linux can.", None),
             Step::Silent => (format!("{name} did not answer"), "Check that it is awake and online, then try again.", Some("Try again")),
         };
         let words = col()
@@ -146,14 +188,19 @@ impl Meeting {
             .gap(10.0)
             .child(text(title.clone()).font(look::HEADLINE).color(look.ink).wrap().align(Align::Center).w_full())
             .child(text(more).font(look::BODY_LARGE).color(look.soft).wrap().align(Align::Center).w_full().min_h(48.0));
-        let again = matches!(self.step, Step::Used | Step::Wrong);
+        let step = self.step;
         let button = button.map(|words| {
             main(s, look, "meet", words, None, true).w_full().on_press(move |s: &mut State, tx: &mut Tx| {
-                if again {
-                    s.shut(tx);
-                    add(s, tx);
-                } else {
-                    s.connect();
+                match step {
+                    Step::Used => {
+                        s.shut(tx);
+                        add(s, tx);
+                    }
+                    Step::Wrong => {
+                        s.shut(tx);
+                        paste(s, tx);
+                    }
+                    _ => s.connect(),
                 }
             })
         });
@@ -178,9 +225,10 @@ impl State {
     /// A code has come. A scanned one was meant, one from a link is asked about.
     pub fn meet(&mut self, link: &str, scanned: bool) {
         let Some(invite) = Invite::read(link) else { return };
-        self.meeting = Some(Meeting { invite: Arc::new(invite), step: Step::Offered, answer: None });
+        let apart = cfg!(target_arch = "wasm32") && invite.host.relay.is_empty();
+        self.meeting = Some(Meeting { invite: Arc::new(invite), step: if apart { Step::Apart } else { Step::Offered }, answer: None });
         self.ask(Sheet::Meet, "");
-        if scanned {
+        if scanned && !apart {
             self.connect();
         }
     }
