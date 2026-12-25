@@ -56,14 +56,6 @@ pub struct Base {
 
 static BASE: OnceLock<Base> = OnceLock::new();
 
-/// Something only the phone itself can do: the camera, or another page of Android.
-pub fn ask(what: &'static str) {
-    #[cfg(target_os = "android")]
-    crate::native::ask(what);
-    #[cfg(not(target_os = "android"))]
-    log::info!("only a phone can {what}");
-}
-
 /// Everything starts here, once. The screen and the job that fetches things can both be the first one.
 pub fn begin(start: Start, open: impl FnOnce(&Start) -> Result<Store>) -> Result<()> {
     static FIRST: Mutex<()> = Mutex::new(());
