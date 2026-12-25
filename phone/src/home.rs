@@ -121,16 +121,27 @@ fn shares(record: &Record, from: i64) -> Vec<(String, i64)> {
 
 fn notices(s: &State, record: &Record) -> Vec<(String, String)> {
     let mut all = Vec::new();
+    let mut troubles: Vec<(String, Vec<String>)> = Vec::new();
     for host in &record.hosts {
-        let name = record.computer(&host.id);
+        let name = record.computer(&host.id).to_string();
         if s.lines.refused.contains(&host.id) {
             all.push((format!("{name} no longer knows this {}", HOW.place), String::from("Add it again to see its new entries.")));
         } else if s.waited && !s.lines.connected.contains(&host.id) && host.seen + 3600 < s.now {
             all.push((format!("{name} is out of reach"), format!("Last connected {}. New entries arrive when it is awake.", ago(host.seen, s.now))));
         } else {
-            all.extend(host.trouble.iter().map(|text| (format!("{name} needs a look"), text.clone())));
+            for text in &host.trouble {
+                // The same trouble on several computers, like a used-up ChatGPT limit, is one notice.
+                match troubles.iter_mut().find(|(known, _)| known == text) {
+                    Some((_, names)) => names.push(name.clone()),
+                    None => troubles.push((text.clone(), vec![name.clone()])),
+                }
+            }
         }
     }
+    all.extend(troubles.into_iter().map(|(text, names)| match &names[..] {
+        [name] => (format!("{name} needs a look"), text),
+        _ => (text, names.join(", ")),
+    }));
     all
 }
 
