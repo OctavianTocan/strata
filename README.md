@@ -34,6 +34,16 @@ On a Mac, setup puts it into Strata: open it from the icon in the menu bar, or o
 
 `strata status` shows how it is doing. `strata help` lists the other commands.
 
+## Other apps
+
+Strata can also read meetings, messages and mail from your apps, through [Executor](https://executor.sh). Do this on one computer only:
+
+```sh
+strata connect https://executor.sh/mcp
+```
+
+It opens the sign-in. Allow only tools that read. From then on Strata finds the apps by itself, learns how to read each one, and keeps what it read in `~/.strata/sources`. `strata disconnect` ends it.
+
 ## Phone
 
 Open `https://<your server>/updates/strata.apk` on an Android phone (13 or newer) and install it. Then scan the code that `strata setup` or `strata pair` shows. After that, the app offers each new version by itself, and is updated before you go on. The button at the top right opens a field for your own words: how Strata should write, and what it should know about you.

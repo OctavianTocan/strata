@@ -155,10 +155,11 @@ impl Look {
         }
     }
 
-    /// The AIs that a conversation was with. An app that runs several says which ones ran, the others are called like their AI.
+    /// Whom a conversation was with. An app that runs several AIs says which ones ran, and another one stands for itself.
     pub fn ais(&self, entry: &Entry) -> Vec<Ai> {
         let names = match entry.ai.as_str() {
             "" if ["Codex", "Claude", "T3 Code"].contains(&entry.source.as_str()) => &entry.source,
+            "" if crate::chat::of(entry).is_some() => return vec![Ai { name: entry.source.clone(), logo: &icons::FORUM, color: self.ink }],
             "" => return Vec::new(),
             ai => ai,
         };

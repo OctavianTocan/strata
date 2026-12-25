@@ -112,7 +112,7 @@ impl Reader {
 /// Under which name the computer finds the conversation of an entry, if there was one.
 pub fn of(entry: &Entry) -> Option<&str> {
     let key = entry.id.rsplitn(3, ':').nth(2)?;
-    ["T3 Code:", "Claude:", "Codex:"].iter().any(|source| key.starts_with(source)).then_some(key)
+    (key.contains(':') && !key.starts_with("screen:")).then_some(key)
 }
 
 pub fn heard<T>(said: Result<T, &'static str>) -> Heard<T> {
