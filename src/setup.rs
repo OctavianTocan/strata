@@ -327,6 +327,10 @@ pub fn status() -> Result<()> {
     let ago = |t: i64| match (now() - t) / 60 { 0..=1 => "now".to_string(), m @ 2..=119 => format!("{m} minutes ago"), m if m < 2880 => format!("{} hours ago", m / 60), m => format!("{} days ago", m / 1440) };
     println!("Running:        {}", yes(running()));
     println!("ChatGPT:        {}", if chatgpt::signed_in() { "signed in" } else { "not signed in" });
+    let (questions, day) = (store.questions()?, now() / 86400);
+    let sum = |from: i64| questions.iter().filter(|q| q.0 >= from).fold((0, 0), |all, q| (all.0 + q.1, all.1 + q.2));
+    let (today, week) = (sum(day), sum(day - 6));
+    println!("Asked ChatGPT:  {} times today ({} thousand tokens), {} times in seven days ({} thousand)", today.0, today.1 / 1000, week.0, week.1 / 1000);
     println!("Screen:         {}", if !config.screen { "off" } else if store.paused() { "paused" } else { "on" });
     println!("Conversations:  {}", if config.conversations.is_empty() { "none".into() } else { config.conversations.join(", ") });
     let today = store.between(now() - 86400, now() + 60)?.len();

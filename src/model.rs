@@ -21,7 +21,9 @@ pub async fn ask(store: &Store, rules: &str, text: &str, jpegs: &[&[u8]]) -> Res
             also where they go against the rules above. Only the JSON format, the categories, the projects already in use and the rule \
             about passwords and private details stay as they are. The wishes:\n{words}")
     };
-    chatgpt::ask(&format!("{rules}\n{STYLE}"), text, jpegs, &last).await
+    let (answer, spent) = chatgpt::ask(&format!("{rules}\n{STYLE}"), text, jpegs, &last).await?;
+    store.asked(spent)?;
+    Ok(answer)
 }
 
 /// What the person wrote on a phone, `{"text": "...", "at": <seconds>}`, or null.

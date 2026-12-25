@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use rune::time::Instant;
 use std::time::Duration;
 
-use rune::{GrowthSpec, Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
+use rune::{GrowthSpec, ScrollFling, ScrollPos, ScrollSource, Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
 
 use crate::base::base;
 use crate::glass::{GLASS, REACH};
@@ -365,4 +365,66 @@ pub fn loader(s: &State, look: &Look, size: f32) -> El {
             shape.fill(shapes::drawn(shapes(from), shapes(goal), at - from, size * 38.0 / 48.0, size, at * FRAC_PI_2), color)
         },
     )
+}
+
+/// How a list runs on after a quick swipe. Rune lets it glide for three seconds and more, everywhere else on Android it
+/// has come to rest after about half of that. So the glide is taken over at its start and braked twice: firmly, then
+/// gently. It ends just where and when one of Android's own lists would.
+#[derive(Default)]
+pub struct Brake {
+    /// Where the glide began, and when.
+    start: Option<(f64, Instant)>,
+    /// How fast it was at that place, how firmly it is being braked, and the speed at which the gentle part begins.
+    firm: Option<(f32, f32, f32)>,
+    done: bool,
+}
+
+/// How long one of Android's lists glides that starts this fast, in points per second.
+fn lasts(speed: f32) -> f32 {
+    (speed / 2224.0).powf(0.7364)
+}
+
+impl Brake {
+    pub fn on(&mut self, key: &str, at: &ScrollPos, tx: &mut Tx) {
+        if !cfg!(target_os = "android") {
+            return;
+        }
+        if at.source != ScrollSource::Momentum {
+            return *self = Self::default();
+        }
+        let (now, off) = (Instant::now(), f64::from(at.offset[1]));
+        let Some((from, since)) = self.start else {
+            self.start = Some((off, now));
+            return;
+        };
+        let went = (off - from) as f32;
+        let mut brake = |speed: f32, by: f32| tx.fling_with(key, [0.0, -speed * went.signum()], ScrollFling::deceleration(by));
+        match self.firm {
+            _ if self.done => {}
+            None => {
+                // A few pictures tell the speed well enough. Until then Rune slows it down, by twice its speed a second.
+                let time = now.duration_since(since).as_secs_f32();
+                if time < 0.022 || went == 0.0 {
+                    return;
+                }
+                let speed = went.abs() * 2.002 / (1.0 - (-2.002 * time).exp()) - 2.002 * went.abs();
+                if speed < 120.0 {
+                    self.done = true;
+                    return;
+                }
+                let by = 1.75 * speed / lasts(speed);
+                self.start = Some((off, now));
+                self.firm = Some((speed, by, 0.3 * speed));
+                brake(speed, by);
+            }
+            Some((speed, by, gentle)) => {
+                let left = (speed * speed - 2.0 * by * went.abs()).max(0.0).sqrt();
+                if left <= gentle.max(0.0) + by * 0.004 {
+                    self.done = true;
+                    let left = left.clamp(0.7 * gentle, 1.1 * gentle);
+                    brake(left, 0.5 * speed / lasts(speed) * left / gentle);
+                }
+            }
+        }
+    }
 }

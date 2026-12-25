@@ -8,12 +8,12 @@ use rune::time::Instant;
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use rune::{Haptic, HapticOutcome, Live, ScrollGlide, TextEdit, Tx, VelocityTracker};
+use rune::{Haptic, HapticOutcome, Live, ScrollGlide, ScrollPos, TextEdit, Tx, VelocityTracker};
 
 use crate::base::base;
 use crate::days::Grow;
 use crate::dock::Mark;
-use crate::feel::{FADE, REST, Touch};
+use crate::feel::{Brake, FADE, REST, Touch};
 use crate::link::Lines;
 use crate::look::look;
 use crate::meet::{Flight, Meeting};
@@ -189,6 +189,7 @@ pub struct State {
     /// Which pages are scrolled away from their top.
     pub away: [bool; 3],
     pub glide: Glide,
+    pub brake: Brake,
     pub touch: Touch,
     pub holding: Option<(Instant, Act)>,
     /// Something on the screen is on its way: [`crate::feel::loader`].
@@ -368,7 +369,9 @@ impl State {
     }
 
     /// A page's list was scrolled.
-    pub fn scrolled(&mut self, page: usize, offset: f32, tx: &mut Tx) {
+    pub fn scrolled(&mut self, page: usize, at: &ScrollPos, tx: &mut Tx) {
+        let offset = at.offset[1];
+        self.brake.on(LISTS[page], at, tx);
         self.glide.heads[page].rise(offset, page as f32 - self.glide.at.get());
         let away = offset > 120.0;
         if std::mem::replace(&mut self.away[page], away) == away {

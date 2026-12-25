@@ -198,7 +198,7 @@ fn tabs(s: &State, look: &'static Look, room: Room, typing: f32, record: &Arc<Re
             TIMELINE => timeline(s, look, room, record),
             _ => projects(s, look, room, record),
         };
-        let list = column(room, RISE, content).key(LISTS[page]).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.scrolled(page, at.offset[1], tx));
+        let list = column(room, RISE, content).key(LISTS[page]).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| s.scrolled(page, &at, tx));
         let mut leaf = el()
             .w(room.width)
             .h(room.height)
@@ -399,6 +399,7 @@ fn plain(s: &State, look: &'static Look, room: Room, record: &Arc<Record>, i: us
         title = title.touched("name").label("Change the project").on_press(move |s: &mut State, _: &mut Tx| s.ask(Sheet::Change(key.clone()), &name));
     }
     let list = column(room, RISE + tall, col().w_full().px(room.side - 16.0).child(content)).key(format!("list {i}")).on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| {
+        s.brake.on(&format!("list {i}"), &at, tx);
         if let Some(leaf) = s.pile.get(i) {
             leaf.head.rise(at.offset[1], 0.0);
         }

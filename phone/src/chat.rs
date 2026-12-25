@@ -584,6 +584,7 @@ fn messages(look: &'static Look, room: Room, chat: &Arc<Chat>, start: i64) -> El
         .key(LIST)
         .on_mount(move |_: &mut State, tx: &mut Tx| tx.scroll_key_to(format!("message {first}"), 0.0))
         .on_scroll_offset_state(|s: &mut State, at: ScrollPos, tx: &mut Tx| {
+            s.brake.on(LIST, &at, tx);
             let (off, seen) = (at.offset[1], &mut s.reader);
             let (below, went) = (at.max[1] - off > 300.0, off - seen.at);
             let up = if went.abs() > 24.0 { went < 0.0 } else { seen.up };
