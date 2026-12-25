@@ -112,7 +112,13 @@ fn month(look: &Look, first: NaiveDate) -> El {
 fn day(s: &State, look: &'static Look, record: &Arc<Record>, date: NaiveDate, day: Option<&Day>) -> El {
     let mut works = col().key("works").grow(1.0).flex_basis(0.0).min_w(0.0).gap(2.0).min_h(62.0 + ROOM).pb(ROOM).growth(folds());
     match day {
-        None => works = works.child(text("Nothing yet today.").key("nothing").font(look::BODY_LARGE).color(look.soft).pt(18.0)),
+        None => {
+            works = works.child(text("Nothing yet today.").key("nothing").font(look::BODY_LARGE).color(look.soft).pt(18.0));
+            // An empty day says what it waits for.
+            if let Some(trouble) = record.hosts.iter().flat_map(|host| &host.trouble).next() {
+                works = works.child(quiet(trouble.clone(), look).key("waits").wrap().pt(2.0));
+            }
+        }
         Some(day) => {
             // It may have begun on an earlier day, but it goes on today.
             let now = s.current().filter(|_| date == day_of(s.now)).map(|piece| piece.id.as_str());

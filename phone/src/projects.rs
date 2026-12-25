@@ -91,7 +91,9 @@ pub fn projects(s: &State, look: &'static Look, room: Room, record: &Arc<Record>
     let groups = groups(s, look, record);
     let mut list = col().w_full().px(room.side).pt(12.0).growth(folds());
     if groups.iter().all(|(_, projects)| projects.is_empty()) {
-        let words = "Projects show up here by themselves once your computers know what you work on.";
+        let words = if s.sieves[PROJECTS].holds() { "No projects fit this filter." } else {
+            "Projects show up here by themselves once your computers know what you work on."
+        };
         list = list.child(text(words).key("none").font(look::BODY_LARGE).color(look.soft).wrap().pt(12.0));
     } else {
         list = list.child(pasts(s, look).key("pasts"));

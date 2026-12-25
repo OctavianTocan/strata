@@ -628,6 +628,24 @@ impl Store {
         Ok(db.query_row("select value from note where key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
+    /// Counts a question to ChatGPT. Nobody has to hear about it, so this wakes nothing.
+    pub fn asked(&self, tokens: i64) -> Result<()> {
+        let today = now() / 86400;
+        let mut days = self.questions()?;
+        days.retain(|day| day.0 > today - 7);
+        match days.last_mut() {
+            Some(day) if day.0 == today => *day = (today, day.1 + 1, day.2 + tokens),
+            _ => days.push((today, 1, tokens)),
+        }
+        self.db.lock().unwrap().execute("insert or replace into note values ('asked', ?1)", [serde_json::to_string(&days)?])?;
+        Ok(())
+    }
+
+    /// The last seven days with questions to ChatGPT: the day, how many, and their tokens.
+    pub fn questions(&self) -> Result<Vec<(i64, i64, i64)>> {
+        Ok(self.note("asked")?.and_then(|days| serde_json::from_str(&days).ok()).unwrap_or_default())
+    }
+
     pub fn set_note(&self, key: &str, value: &str) -> Result<()> {
         if self.note(key)?.as_deref() == Some(value) {
             return Ok(());

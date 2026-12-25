@@ -185,8 +185,8 @@ async fn access(refresh: bool) -> Result<String> {
     Ok(got["access_token"].as_str().unwrap_or_default().to_string())
 }
 
-/// Asks Luna, without thinking, and returns the JSON object in the answer. ChatGPT only promises valid JSON when the question names it.
-pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) -> Result<Value> {
+/// Asks Luna, without thinking, and returns the JSON object in the answer and how much of the plan it took, in tokens. ChatGPT only promises valid JSON when the question names it.
+pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) -> Result<(Value, i64)> {
     let mut content = vec![json!({"type": "input_text", "text": format!("{text}\n\nAnswer in JSON.")})];
     for jpeg in jpegs {
         let data = format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg));
@@ -218,9 +218,10 @@ pub async fn ask(instructions: &str, text: &str, jpegs: &[&[u8]], last: &str) ->
             _ => anyhow!("ChatGPT is not available ({status})"),
         });
     }
-    let out = read(answer).await?;
+    let (out, spent) = read(answer).await?;
     let json = out.find('{').zip(out.rfind('}')).and_then(|(a, b)| out.get(a..=b));
-    json.and_then(|j| serde_json::from_str(j).ok()).ok_or_else(|| Trouble::Answer("not JSON".into()).into())
+    let json = json.and_then(|j| serde_json::from_str(j).ok()).ok_or_else(|| Trouble::Answer("not JSON".into()))?;
+    Ok((json, spent))
 }
 
 /// Sends one question. An answer may take five minutes: ChatGPT can keep a connection busy for ever without saying anything.
@@ -230,7 +231,7 @@ async fn send(body: &Value, refresh: bool) -> Result<reqwest::Response> {
 }
 
 /// Collects the text of a streamed answer.
-async fn read(answer: reqwest::Response) -> Result<String> {
+async fn read(answer: reqwest::Response) -> Result<(String, i64)> {
     let (mut stream, mut buf, mut out) = (answer.bytes_stream(), Vec::new(), String::new());
     while let Some(bytes) = stream.next().await {
         buf.extend_from_slice(&bytes?);
@@ -239,7 +240,7 @@ async fn read(answer: reqwest::Response) -> Result<String> {
             let Some(event) = line.strip_prefix(b"data: ").and_then(|d| serde_json::from_slice::<Value>(d).ok()) else { continue };
             match event["type"].as_str().unwrap_or("") {
                 "response.output_text.delta" => out.push_str(event["delta"].as_str().unwrap_or("")),
-                "response.completed" => return Ok(out),
+                "response.completed" => return Ok((out, event["response"]["usage"]["total_tokens"].as_i64().unwrap_or(0))),
                 "response.failed" | "response.incomplete" | "error" => {
                     let error = [&event["error"], &event["response"]["error"]].into_iter().find(|e| e.is_object()).unwrap_or(&event);
                     let code = error["code"].as_str().unwrap_or("");

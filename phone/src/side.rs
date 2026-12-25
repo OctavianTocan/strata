@@ -7,7 +7,7 @@ use rune::time::Instant;
 use std::time::Duration;
 
 use chrono::Utc;
-use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, ImpactStrength, Phase, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
+use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, ImpactStrength, Phase, ScrollPos, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
 
 use crate::feel::{Feel, MOVE, MOVE_FAST, Press, pane, quiet, round, swift};
 use crate::find::{Found, Words};
@@ -116,6 +116,10 @@ pub fn side(s: &State, look: &'static Look, room: Room, typing: f32, record: &Ar
             col().key(key)
                 .pin(Some(0.0), Some(room.top + TOP), Some(0.0), Some(0.0))
                 .scroll(ScrollSpec::default())
+                .on_scroll_offset_state(move |s: &mut State, at: ScrollPos, tx: &mut Tx| {
+                    s.brake.on(key, &at, tx);
+                    tx.live_only();
+                })
                 .child(list.w_full().px(16.0).pt(6.0).pb(below + 96.0)),
         )
         .child(head)

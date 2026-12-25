@@ -6,7 +6,7 @@ use rune::time::Instant;
 use std::time::Duration;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use rune::{Color, El, Haptic, Icon, ImpactStrength, Live, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSource, Tx, col, el, icon, row, text};
+use rune::{Color, El, Haptic, Icon, ImpactStrength, Live, ScrollPos, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapType, ScrollSource, ScrollSpec, Tx, col, el, icon, row, text};
 
 use crate::base::base;
 use crate::feel::{MOVE, MOVE_FAST, Press, pane, round, swift};
@@ -150,7 +150,11 @@ pub fn days(s: &State, look: &'static Look, room: Room, record: &Record) -> Opti
                 .size(wide, tall(6.0) - TOP)
                 .scroll_snap_align(ScrollSnapAlign::Start)
                 .scroll_snap_stop(ScrollSnapStop::Always)
-                .children(near.then(|| month(s, look, span.month(i), week, here, &has))),
+                .children(near.then(|| {
+                    let month = month(s, look, span.month(i), week, here, &has);
+                    // On a low window the last weeks lie below its edge.
+                    if TOP + 52.0 + 48.0 * 6.0 > most { col().key(format!("low month {i}")).w_full().h_full().scroll(ScrollSpec::default()).child(month) } else { month }
+                })),
         );
     }
 

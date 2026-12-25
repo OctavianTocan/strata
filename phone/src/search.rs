@@ -49,6 +49,11 @@ impl Sieve {
         *self != Self::default()
     }
 
+    /// Whether it leaves anything out.
+    pub fn holds(&self) -> bool {
+        self.what != What::default() || self.host.is_some()
+    }
+
     pub fn lets(&self, look: &Look, step: &Entry) -> bool {
         let chat = || !look.ais(step).is_empty();
         let right = match self.what {
@@ -115,7 +120,7 @@ fn hits(s: &State, look: &Look, record: &Record, words: &Words) -> Vec<Hit> {
         TIMELINE => {
             for day in sieve.days(look, record).iter() {
                 let mut found: Vec<_> = day.pieces.iter().chain(&day.short).filter_map(|piece| Some((piece, words.found(piece)?))).collect();
-                found.sort_by_key(|(piece, _)| std::cmp::Reverse(piece.end));
+                found.sort_by_key(|(piece, _)| std::cmp::Reverse(piece.start));
                 part(&day.day.near(today), found.into_iter().map(|(piece, by)| Hit::Piece(piece.clone(), by, clock(piece.start))).collect());
             }
         }
@@ -147,7 +152,14 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
 
     let mut list = col().w_full().px(room.side - 8.0).pt(8.0).pb(typing);
     list = if hits.is_empty() {
-        list.child(quiet(if words.none() { "Nothing here yet" } else { "Nothing with these words" }, look).px(8.0).py(14.0))
+        let filtered = s.sieves[s.tab].holds();
+        let none = match (words.none(), filtered) {
+            (true, false) => "Nothing here yet",
+            (true, true) => "Nothing fits this filter",
+            (false, false) => "Nothing with these words",
+            (false, true) => "Nothing with these words fits this filter",
+        };
+        list.child(quiet(none, look).px(8.0).py(14.0))
     } else {
         let (keys, rows, words) = (hits.clone(), hits.clone(), words.clone());
         list.growth(GrowthSpec::default()).virtual_rows(
@@ -246,14 +258,14 @@ pub fn search(s: &State, look: &'static Look, room: Room, typing: f32, record: &
 
 /// A line with a name in which the words stand out, what else has them, and something at either end.
 pub fn line(look: &Look, words: &Words, before: Option<El>, name: &str, by: Option<&str>, after: Option<El>) -> El {
-    let said = |said: &str, font, color| rich(said, words.marked(said)).font(font).color(color).nowrap().truncate();
-    let middle = col().grow(1.0).shrink().min_w(0.0).child(said(name, look::BODY_LARGE, look.ink)).children(by.map(|by| said(by, look::BODY, look.soft)));
+    let said = |said: &str, font, color| rich(said, words.marked(said)).font(font).color(color);
+    let middle = col().grow(1.0).shrink().min_w(0.0).child(said(name, look::BODY_LARGE, look.ink).wrap().max_lines(2)).children(by.map(|by| said(by, look::BODY, look.soft).nowrap().truncate()));
     row()
         .role("button")
         .label(about([name, by.unwrap_or_default()]))
         .min_h(ROW)
         .px(8.0)
-        .py(if by.is_some() { 8.0 } else { 0.0 })
+        .py(8.0)
         .gap(16.0)
         .center_y()
         .radius(16.0)
