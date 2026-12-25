@@ -10,7 +10,7 @@ use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::record::Record;
-use crate::state::{HOME, State, TIMELINE};
+use crate::state::State;
 use crate::tasks;
 
 pub const HEIGHT: f32 = 60.0;

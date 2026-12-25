@@ -3,8 +3,7 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use rune::text::measure;
-use rune::{Color, El, EnterKeyHint, GrowthSpec, Icon, ScrollPos, TextEdit, Transition, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, El, EnterKeyHint, GrowthSpec, Icon, ScrollPos, TextEdit, Transition, Tx, col, el, icon, row, text, text_input};
 use serde_json::{Value, json};
 
 use crate::base::base;
@@ -13,7 +12,7 @@ use crate::frame::{LOOSE, Room, blank, column, flat, layer, paper, rim};
 use crate::icons;
 use crate::look::{self, Ai, Look};
 use crate::record::Record;
-use crate::state::{Detail, Page, RISE, Sheet, State};
+use crate::state::{Detail, Page, Sheet, State};
 use crate::store::Entry;
 use crate::tasks::Listing;
 use crate::written::{Marks, boxed, places, plain, runs, typed, written};

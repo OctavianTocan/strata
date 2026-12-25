@@ -40,8 +40,6 @@ pub struct Move {
     pub key: String,
     pub entries: Vec<Arc<Entry>>,
     pub start: i64,
-    pub end: i64,
-    pub time: i64,
 }
 
 /// Steps with the same goal, from the newest to the oldest. A step that belongs to nothing bigger is a piece of its own, and then nothing is `said` about it.
@@ -156,8 +154,6 @@ impl Move {
             name: if entries[0].step.is_empty() { entries[0].title.clone() } else { entries[0].step.clone() },
             key: last.key(),
             start: last.start,
-            end: latest(&entries),
-            time: spent(&entries),
             entries,
         }
     }

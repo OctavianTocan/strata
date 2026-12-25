@@ -7,11 +7,11 @@ use rune::time::Instant;
 use std::time::Duration;
 
 use chrono::Utc;
-use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, Icon, ImpactStrength, Phase, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
+use rune::{Anim, BackGestureEvent, Drag, El, EnterKeyHint, Haptic, ImpactStrength, Phase, ScrollSpec, Transition, Tx, col, el, icon, row, text, text_input};
 
-use crate::feel::{Feel, MOVE, MOVE_FAST, Press, about, pane, quiet, round, swift};
+use crate::feel::{Feel, MOVE, MOVE_FAST, Press, pane, quiet, round, swift};
 use crate::find::{Found, Words};
-use crate::frame::{LOOSE, Room, layer};
+use crate::frame::{LOOSE, Room};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::projects::Past;

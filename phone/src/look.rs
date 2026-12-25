@@ -1,9 +1,9 @@
 //! How things look: the colours, the letters, and the words for days and times.
 
 use std::cell::Cell;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use rune::{Color, Icon, TextStyle};
 
 use crate::icons;
@@ -68,7 +68,6 @@ looks! {
     // Glass and what is behind it.
     hairline WHITE.alpha(0.86), WHITE.alpha(0.14);
     rim WHITE.alpha(0.90), WHITE.alpha(0.26);
-    dock rgb(0xE3DBCF).alpha(0.34), rgb(0x45413C).alpha(0.40);
     pill rgb(0xF7E6DB), rgb(0x7C4F38);
     pill_low rgb(0xE7CCBC), rgb(0x523121);
     find rgb(0xD88254), rgb(0xFFEBD8);
@@ -318,19 +317,5 @@ pub fn duration(seconds: i64) -> String {
         minutes @ ..60 => format!("{minutes}\u{A0}min"),
         minutes if minutes % 60 == 0 => format!("{}\u{A0}h", minutes / 60),
         minutes => format!("{}\u{A0}h\u{A0}{:02}", minutes / 60, minutes % 60),
-    }
-}
-
-/// The days from the first to the last, newest first.
-pub fn back(from: NaiveDate, to: NaiveDate) -> impl Iterator<Item = NaiveDate> {
-    std::iter::successors(Some(to), |day| day.checked_sub_days(Days::new(1))).take_while(move |day| *day >= from)
-}
-
-/// Several things in one short line, such as "Mac, Linux and 2 more".
-pub fn listed(names: &[Arc<str>], most: usize) -> String {
-    match names.len() {
-        0..=1 => names.concat(),
-        all if all <= most => format!("{} and {}", names[..all - 1].join(", "), names[all - 1]),
-        all => format!("{} and {} more", names[..most - 1].join(", "), all - most + 1),
     }
 }

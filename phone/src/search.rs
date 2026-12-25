@@ -7,14 +7,14 @@ use rune::text::measure;
 use rune::{Color, El, EnterKeyHint, GrowthSpec, Icon, KeyboardDismissMode, Transition, Tx, col, el, icon, rich, row, text, text_input};
 
 use crate::computers::face;
-use crate::feel::{Feel, Press, about, label, quiet, round, swift};
+use crate::feel::{Feel, about, label, quiet, round, swift};
 use crate::find::Words;
 use crate::frame::{Room, column, flat, layer, rim};
 use crate::icons;
 use crate::look::{self, Dated, Look, clock};
 use crate::projects::{groups, lately};
 use crate::record::{Day, Piece, Project, Record, day_of};
-use crate::state::{PROJECTS, Page, RISE, State, TIMELINE};
+use crate::state::{PROJECTS, Page, State, TIMELINE};
 use crate::store::Entry;
 
 /// Where something was recorded.

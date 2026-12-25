@@ -8,7 +8,6 @@ use rune::{Align, El, Tx, col, el, icon, row, text};
 use crate::chat::{self, Heard};
 use crate::dock;
 use crate::feel::{Feel, MOVE, MOVE_FAST, Press, loader, part, swap};
-use crate::frame::Room;
 use crate::icons;
 use crate::look::{self, Dated as _, Look};
 use crate::record::{Record, day_of};

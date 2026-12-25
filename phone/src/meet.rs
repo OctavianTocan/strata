@@ -10,7 +10,7 @@ use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, Icon, Im
 use tokio::sync::oneshot;
 
 use crate::base::{ask, base};
-use crate::feel::{Press, main, swap};
+use crate::feel::{main, swap};
 use crate::frame::Room;
 use crate::icons;
 use crate::link::{self, Invite};

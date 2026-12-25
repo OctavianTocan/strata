@@ -8,7 +8,6 @@ use anyhow::{Context, Result};
 use rune::{KeyEvent, Tx};
 
 use crate::base::base;
-use crate::chat::Find;
 use crate::state::{HOME, PROJECTS, Page, State, TIMELINE};
 
 fn home() -> Result<PathBuf> {
