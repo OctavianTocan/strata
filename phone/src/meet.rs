@@ -9,7 +9,7 @@ use std::time::Duration;
 use rune::{Align, Beat, CubicBezier, Easing, El, Haptic, HapticOutcome, Icon, ImpactStrength, Sequence, Tx, col, el, icon, row, text};
 use tokio::sync::oneshot;
 
-use crate::base::{ask, base};
+use crate::base::base;
 use crate::feel::{Press, main, swap};
 use crate::frame::Room;
 use crate::icons;
@@ -72,7 +72,7 @@ pub const HOW: How = How {
 /// Asks for the code of a computer.
 pub fn add(s: &mut State, tx: &mut Tx) {
     #[cfg(target_os = "android")]
-    return ask("scan");
+    return crate::native::ask("scan");
     #[cfg(target_arch = "wasm32")]
     return crate::page::look();
     #[cfg(target_os = "macos")]
